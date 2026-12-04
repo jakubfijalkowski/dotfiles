@@ -59,21 +59,35 @@ hl.bind(
   { description = "Launch Terminal" }
 )
 
+-- Screenshots: slurp picks the target, grim captures it, satty annotates it.
+-- slurp exits non-zero when the selection is cancelled (Esc), so `&&` keeps
+-- grim and satty from starting at all.
+local function screenshot(pick, grim_target_flag)
+  return "t=$(" .. pick .. ") && grim " .. grim_target_flag .. ' "$t" - | satty --filename -'
+end
+
 hl.bind(
   "PRINT",
-  hl.dsp.exec_cmd("hyprshot -m output --raw | satty --filename -"),
+  hl.dsp.exec_cmd(screenshot("slurp -or -f %o", "-o")),
   { description = "Screen screenshot" }
 )
 hl.bind(
   "SHIFT + PRINT",
-  hl.dsp.exec_cmd("hyprshot -m region --raw | satty --filename -"),
+  hl.dsp.exec_cmd(screenshot("slurp -d", "-g")),
   { description = "Region screenshot" }
 )
-hl.bind(
-  "CTRL + SHIFT + PRINT",
-  hl.dsp.exec_cmd("hyprshot -m window --raw | satty --filename -"),
-  { description = "Window screenshot" }
-)
+hl.bind("CTRL + SHIFT + PRINT", function()
+  -- slurp snaps to the windows on the workspaces currently shown
+  local boxes = {}
+  for _, w in ipairs(hl.get_windows({ mapped = true })) do
+    if not w.hidden and w.workspace and w.workspace.visible then
+      boxes[#boxes + 1] = string.format("'%.0f,%.0f %.0fx%.0f'", w.at.x, w.at.y, w.size.x, w.size.y)
+    end
+  end
+  if #boxes > 0 then
+    hl.exec_cmd(screenshot("printf '%s\\n' " .. table.concat(boxes, " ") .. " | slurp -r", "-g"))
+  end
+end, { description = "Window screenshot" })
 
 -- Notifications (handled by the QuickShell notification server)
 hl.bind(
