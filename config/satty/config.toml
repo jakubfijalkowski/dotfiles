@@ -2,6 +2,8 @@
 early-exit = true
 save-after-copy = false
 copy-command = "wl-copy"
+# Target of the Ctrl+S save action (satty creates missing folders)
+output-filename = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 
 [font]
 family = "monospace"
