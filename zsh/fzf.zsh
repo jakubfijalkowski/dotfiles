@@ -1,125 +1,99 @@
-local _fd_base_str='fd --follow --hidden --no-ignore-vcs'
-function _fd_base() {
-  if [[ -n "$1" && ("$1" == "f" || "$1" == "d") ]]; then
-    eval $_fd_base_str --type=$1 ${@:2}
-  elif [[ -n "$1" && "$1" == "fd" ]]; then
-    eval $_fd_base_str ${@:2}
+# Finding files and directories
+#
+#   <Tab>    on a file or directory argument: fuzzy-search everything below the directory
+#            typed so far (`nvim src/ma<Tab>` searches src/ for `ma`), nearest paths first.
+#            Directories only where the command wants one (cd, rmdir, ...).
+#            Picking a directory leaves the cursor after its `/`; Tab again searches inside.
+#   Ctrl-T   insert a path found the same way, from the current directory
+#   Alt-C    cd into a directory found the same way (also Alt-Down)
+#
+# Other completions (options, branches, ...) are zsh's own, shown in fzf by fzf-tab.
+#
+# The paths come from bin/fzf-paths, which runs fd: hidden and git-ignored files included,
+# ~/.fdignore filters out the noise, symlinks are not followed.
+
+_fzf_bin=${${(%):-%x}:h}/bin
+
+export FZF_DEFAULT_COMMAND="fd --hidden --no-ignore-vcs" # plain `fzf`; no colours, no --ansi there
+export FZF_CTRL_T_COMMAND="$_fzf_bin/fzf-paths"
+export FZF_ALT_C_COMMAND="$_fzf_bin/fzf-paths --type=d"
+export FZF_CTRL_T_OPTS="--ansi --preview='$_fzf_bin/fzf-preview {}'"
+export FZF_ALT_C_OPTS="--ansi --preview='$_fzf_bin/fzf-preview {}'"
+
+# Searches below a directory with fzf and adds the pick as the only match.
+#   usage: _fzf_complete_path [--type=d]
+function _fzf_complete_path() {
+  # zsh retries the completion once per matcher-list entry when it finds nothing; open
+  # fzf only on the first pass, so cancelling it doesn't open it again
+  [[ $_matcher_num == 1 ]] || return 1
+
+  # Split the word being completed into the directory to search and the fzf query. The
+  # directory is kept as typed (`~/`, `my\ docs/`) to go in front of the pick, and as a
+  # real path (unquoted, `~` expanded) for the search.
+  local typed=$PREFIX$SUFFIX word=${(Q)PREFIX}${(Q)SUFFIX}
+  local typed_dir dir query
+  if [[ $word == (*/|'~'|.|..|*/.|*/..) ]]; then
+    typed_dir=${typed%/}/ dir=$word                         # `src/`, `..`, `~`: list it
+  elif [[ $word == */* ]]; then
+    typed_dir=${typed%/*}/ dir=${word%/*} query=${word##*/} # `src/ma`: `ma` in src/
   else
-    echo "Invalid type filter: $1"
-    return 1
+    dir=. query=$word                                       # `ma`: `ma` in here
   fi
+  [[ $dir == '~' || $dir == '~/'* ]] && dir=$HOME${dir#\~}
+  [[ -z $dir ]] && dir=/
+  # A directory that doesn't exist (`sr/ma`) becomes part of the query instead.
+  [[ -d $dir ]] || typed_dir= dir=. query=$word
+
+  # fzf runs inside the directory, so the list shows paths relative to it; the prompt
+  # shows the directory, so prompt and query read like the path being typed.
+  local result
+  result=$(builtin cd -q -- $dir && "$_fzf_bin/fzf-paths" $1 | fzf \
+    --ansi --scheme=path --layout=reverse --height=75% --cycle \
+    --select-1 --exit-0 \
+    --bind=tab:down,btab:up,change:top \
+    --preview="$_fzf_bin/fzf-preview {}" --preview-window='right,60%,<50(down,50%)' \
+    --prompt="${typed_dir:-> }" --query=$query)
+  [[ -n $result ]] || return 0 # cancelled; don't let zsh try again
+
+  # A directory gets its `/` and no space after it, so another Tab searches inside it.
+  local -a suffix
+  [[ -d $dir/$result ]] && result+=/ suffix=(-S '')
+  # -U replaces the whole word; -i/-I put back what zsh split off it (`if=` in `dd if=`)
+  compadd -U -f "${suffix[@]}" -i "$IPREFIX" -I "$ISUFFIX" -p "$typed_dir" -- $result
 }
 
-export FZF_DEFAULT_COMMAND="${_fd_base_str}"
-export FZF_ALT_C_COMMAND="${_fd_base_str} --type=d"
-
-function _fd_filter() {
-  # Special-case some of the usages
-  case "$2" in
-    '~'*)
-      # Expand and then collapse `~` at the beginning of the search string and then re-check it
-      _fd_filter $1 "${2/#\~/$HOME}"
-      ;;
-    (../)##(..)#)
-      # Parent dir only, handle manually as `dirname` fails to handle that correctly
-      _fd_base $1 -p . $2
-      ;;
-    *)
-      # All the rest
-      _fd_base $1 -p . "$(dirname "$2")"
-      ;;
-  esac
-}
-
-function _fd_select() {
-  local -a opts
-  case "$1" in
-    'f')
-      opts=(--preview="bat --pager=never --color=always --line-range :30 {}" --preview-window=right:70%)
-      ;;
-    'd')
-      opts=(--preview='exa -1 --color=always {}' --preview-window=right:50%)
-      ;;
-    'fd')
-      opts=(--preview='[[ -f {} ]] && bat --pager=never --color=always --line-range :30 {} || exa -1 --color=always {}' --preview-window=right:70%)
-      ;;
-  esac
-  _fd_filter "$1" "$2" | fzf \
-    --ansi $opts \
-    --select-1 \
-    --exit-0 \
-    --layout=reverse --height=75% \
-    --tiebreak=begin --bind=tab:down,btab:up,change:top \
-    --cycle --query="$(basename "$2")"
-}
-
-function _fd_execute() {
-  # All through compadd
-  #local result=("${(@f)$(_fd_filter $1 $2)}")
-  #compadd -a -f result
-
-  # Display FZF manually with a hack to prevent multiple appearances of FZF (i.e. multiple calls to
-  # _files and _cd) when cancelling the matching
-  if [[ $_matcher_num == 1 ]]; then
-    local result=$(_fd_select "$1" "$2")
-    if [[ "$result" != '' ]]; then
-      compadd -f -U -- "$result"
-    fi
-    return 0
-  else
-    return 1
-  fi
-}
-
-# Save the original functions since we want them to run when executing `-command-` completion
+# Hook the search into zsh's file and directory completion. The originals stay in use for
+# command names, for paths relative to some other directory (`-W`), and for `cd -<Tab>`
+# (directory stack).
 autoload +X _files _cd
-functions[_save_orig_files]=$functions[_files]
-functions[_save_orig_cd]=$functions[_cd]
+functions[_fzf_orig_files]=$functions[_files]
+functions[_fzf_orig_cd]=$functions[_cd]
 
 function _files() {
-  if [[ $curcontext == ':complete:-command-:' ]]; then
-    _save_orig_files $@
+  if [[ $curcontext == *:-command-:* ]] || (( $argv[(I)-W*] )); then
+    _fzf_orig_files "$@"
+  elif (( $argv[(I)-/] )); then
+    _fzf_complete_path --type=d
   else
-    local tokens=(${(z)LBUFFER})
-    [ "${LBUFFER[-1]}" = ' ' ] && tokens+=("")
-    local query="${tokens[-1]}"
-    _fd_execute 'fd' "$query"
+    _fzf_complete_path
   fi
 }
-function _fzf_compgen_path() { _fs_base f . "$1" }
 
 function _cd() {
-  if [[ $curcontext == ':complete:-command-:' ]]; then
-    _save_orig_cd $@
+  if [[ $curcontext == *:-command-:* || $PREFIX == [-+]* ]]; then
+    _fzf_orig_cd "$@"
   else
-    local tokens=(${(z)LBUFFER})
-    [ "${LBUFFER[-1]}" = ' ' ] && tokens+=("")
-    local query="${tokens[-1]}"
-    _fd_execute "d" "$query"
+    _fzf_complete_path --type=d
   fi
 }
-function _fzf_compgen_dir() { _fd_base d . "$1" }
 
-source /usr/share/fzf/completion.zsh
-source /usr/share/fzf/key-bindings.zsh
+source /usr/share/fzf/key-bindings.zsh # Ctrl-T, Alt-C (Ctrl-R is taken over by atuin.zsh)
 
-bindkey '\t' expand-or-complete # fzf-tab reads it during initialization
 z4h source $ZSH_CACHE_DIR/Aloxaf/fzf-tab/fzf-tab.plugin.zsh
 
-zstyle ':fzf-tab:*' show-group full
-zstyle ':fzf-tab:*' single-group full
-zstyle ':fzf-tab:*' prefix ''
+zstyle ':fzf-tab:*' prefix             ''
 zstyle ':fzf-tab:*' continuous-trigger 'alt-enter'
 
-# Previews for some commands
-local extract="
-in=\${\${\"\$(<{f})\"%\$'\0'*}#*\$'\0'}
-local -A ctxt=(\"\${(@ps:\2:)CTXT}\")
-"
-local sanitized_in='${~ctxt[hpre]}"${${in//\\ / }/#\~/$HOME}"'
-zstyle ':completion:*:*:*:*:processes' command "ps -u $USER -o pid,user,comm,cmd -w -w"
-zstyle ':fzf-tab:complete:kill:argument-rest' extra-opts --preview=$extract'ps --pid=$in[(w)1] -o cmd --no-headers -w -w' --preview-window=down:3:wrap
-# Does not work for now, see _fd_select for current implementation
-zstyle ':fzf-tab:complete:cd:*' extra-opts --preview=$extract'exa -1 --color=always '$sanitized_in --preview-window=right:40%
-zstyle ':fzf-tab:complete:exa:*' extra-opts --preview=$extract'exa -1 --color=always '$sanitized_in --preview-window=right:40%
-zstyle ':fzf-tab:complete:vim:*' extra-opts --preview=$extract'bat --pager=never --color=always --line-range :30 '$sanitized_in --preview-window=right:70%
+# `kill <Tab>`: show the full command line of the selected process
+zstyle ':fzf-tab:complete:kill:argument-rest' fzf-preview '[[ $group == "[process ID]" ]] && ps --pid=$word -o cmd --no-headers -w -w'
+zstyle ':fzf-tab:complete:kill:argument-rest' fzf-flags   --preview-window=down,3,wrap

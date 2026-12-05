@@ -44,7 +44,6 @@ function z4h() {
     zsh-users/zsh-autosuggestions      # https://github.com/zsh-users/zsh-autosuggestions
     romkatv/powerlevel10k              # https://github.com/romkatv/powerlevel10k
     Aloxaf/fzf-tab                     # https://github.com/Aloxaf/fzf-tab
-    junegunn/fzf                       # https://github.com/junegunn/fzf
   )
   # Raw scripts to download
   local raw_scripts=(

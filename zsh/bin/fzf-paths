@@ -1,0 +1,26 @@
+#!/usr/bin/env zsh
+# List the paths below the current directory for fzf, nearest first.
+#
+#   usage: fzf-paths [--type=d]
+#
+# Paths up to three levels deep come sorted: by depth, visible before hidden, then by name.
+# Deeper paths follow unsorted, as fd finds them. Sorting all of ~ would take seconds, and
+# once there is a query, fzf's tiebreak (match in the basename, then shorter path) orders
+# them anyway.
+#
+# Output is coloured (fzf --ansi). Directories lose fd's trailing `/`: fzf's path scheme
+# would treat the name in front of it as not being in the basename and rank `Documents/`
+# below `a/b/docs.md`.
+
+local -a fd=(fd --hidden --no-ignore-vcs --color=always $1)
+local trim=$'s/\e\\[[0-9;]*m\\/\e\\[0m$//' # drop the coloured trailing `/`
+
+{
+  $fd --max-depth=3 | sed $trim | awk '{
+    plain = $0; gsub(/\033\[[0-9;]*m/, "", plain)
+    depth = gsub(/\//, "/", plain)
+    hidden = ("/" plain) ~ /\/\./
+    print depth "\t" hidden "\t" plain "\t" $0
+  }' | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3f | cut -f4-
+  $fd --min-depth=4 | sed $trim
+} 2>/dev/null

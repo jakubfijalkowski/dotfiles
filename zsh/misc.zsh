@@ -78,21 +78,9 @@ function select-env() {
 }
 
 function _select-env() {
-  local line
-
-  _arguments -C \
-    "*::arg:->args"
-
-  local line_parts=(${(@s: :)line})
-
-  if [[ "${#line_parts}" == "0" ]]; then
-    compadd $(exa --color=never $SELECT_ENV_SRC_DIR)
-  elif [[ "${#line_parts}" == "1" ]]; then
-    local envs="$SELECT_ENV_SRC_DIR/${line_parts[1]}"
-    if [[ -d "$envs" ]]; then
-      compadd $(exa --color=never $envs)
-    fi
-  fi
+  _arguments \
+    '1:project:compadd -- $SELECT_ENV_SRC_DIR/*(N/:t)' \
+    '2:env file:compadd -- $SELECT_ENV_SRC_DIR/$line[1]/*(N:t)'
 }
 
 compdef _select-env select-env
