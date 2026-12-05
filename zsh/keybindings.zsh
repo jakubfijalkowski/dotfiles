@@ -32,14 +32,13 @@ bindkey '^[[1;5D' backward-word                          # ctrl+left  go backwar
 bindkey '^[[3;5~' kill-word                              # ctrl+del   delete next word
 bindkey '^N'      kill-buffer                            # ctrl+n     delete all lines
 bindkey '^_'      undo                                   # ctrl+/     undo
-bindkey '^\'      redo                                   # ctrl+\     redo
+bindkey '^[/'     redo                                   # alt+/      redo
 bindkey '^[[1;5A' up-line-or-beginning-search            # ctrl+up    prev cmd in global history
 bindkey '^[[1;5B' down-line-or-beginning-search          # ctrl+down  next cmd in global history
 bindkey '^[[1;3D' my-cd-back                             # alt+left   cd into the prev directory
 bindkey '^[[1;3C' my-cd-forward                          # alt+right  cd into the next directory
 bindkey '^[[1;3A' my-cd-up                               # alt+up     cd ..
 bindkey '^[[1;3B' fzf-cd-widget                          # alt+down   fzf cd
-bindkey '^R'      my-fzf-history-widget                  # ctrl+r     fzf history
 bindkey '.'       my-expand-dot-to-parent-directory-path # .          change ... to ../..
 
 # VIM-like movements
@@ -49,7 +48,7 @@ bindkey '^[h'     backward-word                          # alt+h
 bindkey '^[l'     forward-word                           # alt+l
 
 bindkey '^^'      beginning-of-line                      # ctrl+6 (^)
-bindkey '^\'      end-of-line                            # ctrl+4 ($)
+bindkey '^\'      end-of-line                            # ctrl+4 ($), terminals send it as ctrl+\
 
 bindkey '^K'      up-line-or-beginning-search            # ctrl+k    prev cmd in global history
 bindkey '^J'      down-line-or-beginning-search          # ctrl+j    next cmd in global history

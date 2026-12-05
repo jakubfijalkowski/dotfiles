@@ -6,22 +6,6 @@ function my-expand-dot-to-parent-directory-path() {
     fi
 }
 
-function my-fzf-history-widget() {
-  emulate -L zsh -o pipefail
-  local preview='zsh -dfc "setopt extended_glob; echo - \${\${1#*[0-9] }## #}" -- {}'
-  (( $+commands[bat] )) && preview+=' | bat -l bash --color always -pp'
-  local selected
-  selected="$(
-    fc -rl 1 |
-    awk '!_[substr($0, 8)]++' |
-    fzf +m -n2..,.. --tiebreak=index --cycle --height=80% --preview-window=down:30%:wrap \
-      --query=$LBUFFER --preview=$preview)"
-  local -i ret=$?
-  [[ -n "$selected" ]] && zle vi-fetch-history -n $selected
-  zle .reset-prompt
-  return ret
-}
-
 function my-redraw-prompt() {
   emulate -L zsh
   local f
@@ -51,6 +35,5 @@ zle -N down-line-or-beginning-search
 zle -N my-cd-back
 zle -N my-cd-forward
 zle -N my-cd-up
-zle -N my-fzf-history-widget
 zle -N edit-command-line
 zle -N my-expand-dot-to-parent-directory-path
