@@ -1,0 +1,15 @@
+pkgbase = keyring-unlock-rs
+	pkgdesc = Unlock the GNOME keyring daemon with a password read from stdin
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/jakubfijalkowski/keyring-unlock-rs
+	arch = x86_64
+	license = GPL-3.0-or-later
+	makedepends = cargo
+	depends = glibc
+	depends = libgcc
+	optdepends = gnome-keyring: the daemon it unlocks
+	source = keyring-unlock-rs-3371c508d59b13dd6149c8433b2741b2d8a0b836.tar.gz::https://github.com/jakubfijalkowski/keyring-unlock-rs/archive/3371c508d59b13dd6149c8433b2741b2d8a0b836.tar.gz
+	b2sums = b7c3186452ed1e2e71dbdd7715522fa1d379492d33c1d73c3d9f902843ed6aa3223876950a1951351683e34a4d55b6313b8f1f1ba7e10111fa085b2f09f6eff7
+
+pkgname = keyring-unlock-rs

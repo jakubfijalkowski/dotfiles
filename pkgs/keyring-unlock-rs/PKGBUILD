@@ -1,0 +1,36 @@
+pkgname=keyring-unlock-rs
+pkgver=0.1.0
+pkgrel=1
+# No release tags yet: pin a master commit; bump pkgrel when moving it without a version change.
+_commit=3371c508d59b13dd6149c8433b2741b2d8a0b836
+pkgdesc="Unlock the GNOME keyring daemon with a password read from stdin"
+arch=('x86_64')
+url="https://github.com/jakubfijalkowski/keyring-unlock-rs"
+license=('GPL-3.0-or-later')
+depends=('glibc' 'libgcc')
+makedepends=('cargo')
+optdepends=('gnome-keyring: the daemon it unlocks')
+source=("$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz")
+b2sums=('b7c3186452ed1e2e71dbdd7715522fa1d379492d33c1d73c3d9f902843ed6aa3223876950a1951351683e34a4d55b6313b8f1f1ba7e10111fa085b2f09f6eff7')
+
+prepare() {
+  cd "$pkgname-$_commit"
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$pkgname-$_commit"
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname-$_commit"
+  cargo test --frozen
+}
+
+package() {
+  cd "$pkgname-$_commit"
+  install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/$pkgname"
+  install -Dm0644 -t "$pkgdir/usr/share/doc/$pkgname/" README.md
+}
