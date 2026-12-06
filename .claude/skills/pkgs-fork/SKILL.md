@@ -1,6 +1,6 @@
 ---
 name: pkgs-fork
-description: Fork an AUR package into ~/.dotfiles/pkgs and make our change to it, whether a PKGBUILD fix or a patch to the program itself, then build it in the clean chroot and commit. Use when asked to fix, patch, fork or vendor an AUR package, or to change a package that is already in pkgs/.
+description: Fork an AUR package into ~/.dotfiles/pkgs and make our change to it, whether a PKGBUILD fix or a patch to the program itself, then have the user build it in the clean chroot, and commit. Use when asked to fix, patch, fork or vendor an AUR package, or to change a package that is already in pkgs/.
 argument-hint: "<pkgbase> <what to change>"
 allowed-tools: Bash(pkgs check) Bash(pkgs check *) Bash(git ls-remote *) Bash(git clone *)
 ---
@@ -77,11 +77,12 @@ tell whether the AUR has caught up.
 
 ## 4. Build
 
-Run `pkgs build <pkgbase>` to build in the clean chroot. Never test with
-`makepkg -si` on the host. Before running it, tell the user to touch the
-YubiKey when it blinks: sudo needs it, usually twice, and more the first time,
-when the chroot gets created. If the build fails, fix it and retry. If you're
-stuck, stop and report.
+Never run the build yourself: only the user can (see `pkgs/CLAUDE.md`). Ask
+them to run `pkgs build <pkgbase>`, which builds in the clean chroot and
+needs YubiKey touches for sudo. Then wait for the result. Never test with
+`makepkg -si` on the host. If the build fails, read the logs in
+`~/.cache/pkgs/log`, fix the package, and ask the user to build again. If
+you're stuck, stop and report.
 
 ## 5. Report, commit, and say how to install
 

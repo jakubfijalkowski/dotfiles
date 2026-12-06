@@ -42,13 +42,16 @@ repo `[dotfiles]` at `/srv/pkgs`. That repo is listed **first** in
   `/pkgs-sync` reads these to tell whether the AUR has caught up.
 - **Test with `pkgs build`, never `makepkg -si`.** Never install anything
   from here by hand.
-- **Keep `.SRCINFO` current.** `pkgs build` rewrites it and `pkgs check`
-  reads it.
+- **Only the user runs `pkgs build`. Claude never does.** It needs root for
+  the chroot (sudo via pam_u2f, a YubiKey touch, usually two), and Claude's
+  shell has no terminal for sudo. Claude prepares the package (PKGBUILD,
+  checksums, `.SRCINFO`), then asks the user to run `pkgs build <pkgbase>`
+  and waits for the result. To diagnose a failure, Claude reads the logs.
+- **Keep `.SRCINFO` current.** Regenerate it with
+  `makepkg --printsrcinfo > .SRCINFO` after each PKGBUILD change. `pkgs build`
+  also rewrites it, and `pkgs check` reads it.
 - **Nothing built goes into git.** Packages land in `/srv/pkgs`, downloads in
   `~/.cache/pkgs/src` and logs in `~/.cache/pkgs/log`.
-- **Building needs root** for the chroot, so each `pkgs build` asks for a
-  YubiKey touch (sudo via pam_u2f), usually two. Claude's shell can build too,
-  but only while the user touches the key.
 - **chaotic-aur also suffixes pkgrel** on its rebuilds, so a fork can tie with
   the installed chaotic build. `pkgs check` tells the two apart by build date
   and reports `stock`; `pkgs install <pkg>` puts ours in place.

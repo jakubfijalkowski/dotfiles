@@ -74,10 +74,11 @@ Work in the session scratchpad. Never clone or extract into the dotfiles.
    - Rewrite `.vendor`: `commit=` theirs' full sha, `version=` theirs'
      version. Keep its comment line.
 
-5. **Build:** `pkgs build <pkgbase>` builds in the clean chroot. Before you
-   run it, tell the user to touch the YubiKey when it blinks: the chroot needs
-   sudo, usually twice. If the build fails, fix it and retry. If you're stuck,
-   stop and report.
+5. **Build:** never run it yourself: only the user can (see
+   `pkgs/CLAUDE.md`). Ask them to run `pkgs build <pkgbase>`, which builds in
+   the clean chroot and needs YubiKey touches for sudo. Then wait for the
+   result. If the build fails, read the logs in `~/.cache/pkgs/log`, fix the
+   package, and ask the user to build again. If you're stuck, stop and report.
 
 6. **Report, then commit.** For each package, summarize what upstream
    changed, what happened to our changes (kept, merged or absorbed) and the
