@@ -1,0 +1,18 @@
+pkgbase = piv-unlock
+	pkgdesc = Keep secrets such as keyring passwords encrypted to YubiKey PIV keys and unlock them at login
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/jakubfijalkowski/piv-unlock
+	arch = x86_64
+	license = LicenseRef-unknown
+	makedepends = cargo
+	depends = glibc
+	depends = libgcc
+	depends = pcsclite
+	optdepends = ccid: the driver pcscd needs to talk to a YubiKey
+	optdepends = pinentry: PIN dialog (falls back to a hidden prompt on the terminal)
+	optdepends = keyring-unlock-rs: an unlock action for the GNOME keyring
+	source = piv-unlock-18279f0b1f3c1b435b2b64c9899c1a8eb10a6c53.tar.gz::https://github.com/jakubfijalkowski/piv-unlock/archive/18279f0b1f3c1b435b2b64c9899c1a8eb10a6c53.tar.gz
+	b2sums = d55daaa0e1af06b8e48a0fc2bcee0db2938f79a412789da58c69f02d603adafff1bf868223a59375a073e96a3070e0d0da280f41c355c0a2021f8e786096fa22
+
+pkgname = piv-unlock

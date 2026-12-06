@@ -1,0 +1,42 @@
+pkgname=piv-unlock
+pkgver=0.1.0
+pkgrel=1
+# No release tags yet: pin a master commit; bump pkgrel when moving it without a version change.
+_commit=18279f0b1f3c1b435b2b64c9899c1a8eb10a6c53
+pkgdesc="Keep secrets such as keyring passwords encrypted to YubiKey PIV keys and unlock them at login"
+arch=('x86_64')
+url="https://github.com/jakubfijalkowski/piv-unlock"
+# The repo has no license yet.
+license=('LicenseRef-unknown')
+depends=('glibc' 'libgcc' 'pcsclite')
+makedepends=('cargo')
+optdepends=(
+  'ccid: the driver pcscd needs to talk to a YubiKey'
+  'pinentry: PIN dialog (falls back to a hidden prompt on the terminal)'
+  'keyring-unlock-rs: an unlock action for the GNOME keyring'
+)
+source=("$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz")
+b2sums=('d55daaa0e1af06b8e48a0fc2bcee0db2938f79a412789da58c69f02d603adafff1bf868223a59375a073e96a3070e0d0da280f41c355c0a2021f8e786096fa22')
+
+prepare() {
+  cd "$pkgname-$_commit"
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$pkgname-$_commit"
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname-$_commit"
+  # Unit tests only: the integration feature needs a YubiKey.
+  cargo test --frozen
+}
+
+package() {
+  cd "$pkgname-$_commit"
+  install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/$pkgname"
+  install -Dm0644 -t "$pkgdir/usr/share/doc/$pkgname/" README.md
+}
