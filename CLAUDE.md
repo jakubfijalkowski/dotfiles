@@ -9,7 +9,7 @@ Neovim, and zsh (zsh4humans + powerlevel10k).
 
 ## Sub-project CLAUDE.md files — read the local one first
 
-Three areas carry their own `CLAUDE.md` with rules that **override** this file
+Four areas carry their own `CLAUDE.md` with rules that **override** this file
 for work inside them. When a task touches one of these, read (load) that file
 before editing — it is the source of truth for that stack:
 
@@ -19,6 +19,9 @@ before editing — it is the source of truth for that stack:
   hyprlang). Insists on reading the live API stubs/wiki before every edit.
 - `config/nvim/CLAUDE.md` — the Neovim config (lazy.nvim, native LSP): targets
   latest Neovim, prefers native APIs and cutting-edge plugins.
+- `pkgs/CLAUDE.md` — our own and forked AUR packages, built by `pkgs` in a
+  clean chroot into the local `[dotfiles]` repo; `/pkgs-sync` keeps forks
+  in step with the AUR.
 
 ## Deployment model — the repo *is* the live config
 
@@ -40,8 +43,9 @@ a whole directory (`~/.config/quickshell` → `config/quickshell`,
 |---|---|---|
 | `config/` | `~/.config/` | quickshell, hypr, nvim (each with its own CLAUDE.md), plus bat, ghostty, walker, wpaperd, satty, fontconfig, systemd, uwsm, wireplumber, Code |
 | `zsh/`, `zshrc` | `~/.zsh/`, `~/.zshrc` | `zshrc` sources the `zsh/*.zsh` modules; `~/.local/zshrc` holds per-machine overrides (untracked) |
-| `scripts/` | `~/.local/bin/` | `check-updates`, `yubikey-touch-requester`, `unblock-docker-bridge` — referenced by the bar and keybinds |
-| `etc/` | `/etc/` | system files (pacman, systemd-networkd, sddm, pam, udev, iwd) — editing these needs **root**, and they are not hot-reloaded |
+| `scripts/` | `~/.local/bin/` | `check-updates`, `pkgs`, `yubikey-touch-requester`, `unblock-docker-bridge` — referenced by the bar and keybinds |
+| `pkgs/` | — | our own and forked AUR packages (PKGBUILDs), built into the `[dotfiles]` repo at `/srv/pkgs`; see `pkgs/CLAUDE.md` |
+| `etc/` | `/etc/` | system files (pacman, aurutils, systemd-networkd, sddm, pam, udev, iwd) — copies, not links: editing these needs **root**, and they are not hot-reloaded |
 | `packages/` | — | pacman/AUR package manifests: `base` (explicit repo pkgs), `aur`, `amd`. Kept in sync with what's installed |
 | `gitconfig`, `gnupg/`, `fdignore` | `~/.gitconfig`, `~/.gnupg/`, … | misc dotfiles |
 
@@ -49,7 +53,7 @@ a whole directory (`~/.config/quickshell` → `config/quickshell`,
 
 - **Commits are short, imperative, and scope-prefixed**: `scope: summary`, where
   the scope is the area touched — `quickshell:`, `hypr:`, `nvim:`, `zsh:`,
-  `packages:`, `etc:`, `scripts:`. Keep the summary to one terse line.
+  `packages:`, `pkgs:`, `etc:`, `scripts:`. Keep the summary to one terse line.
 - **Commits are GPG-signed** (`commit.gpgsign = true`) — a commit may block on a
   pinentry passphrase prompt that only the user can answer. Commit/push only when
   asked.

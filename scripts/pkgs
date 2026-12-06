@@ -1,0 +1,279 @@
+#!/usr/bin/env zsh
+
+# Our own and forked pacman packages: sources in ~/.dotfiles/pkgs, built in a
+# clean chroot (aurutils) into the local repo [dotfiles] at /srv/pkgs, which
+# yay/pacman install from. A package with a .vendor file is a fork of an AUR
+# package; see pkgs/CLAUDE.md.
+
+setopt err_exit pipe_fail no_unset extended_glob
+
+ROOT=${0:A:h:h}
+PKGS=$ROOT/pkgs
+REPO=dotfiles
+DBROOT=${PKGS_DBROOT:-/srv/pkgs}
+DB=$DBROOT/$REPO.db.tar.gz
+AUR=https://aur.archlinux.org
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/pkgs
+
+usage() {
+  print -r -- "usage: pkgs <command>
+  vendor <pkgbase>     copy an AUR package into pkgs/ as a fork (stock, not committed)
+  build [-f] [pkg...]  build in a clean chroot into [$REPO] (default: every unbuilt package)
+  install <pkg>        install our build over whatever is installed (e.g. chaotic-aur's)
+  drop <pkg>           remove a package from pkgs/ and from [$REPO]
+  check [--json]       status of every package; forks are compared with the AUR"
+  exit 2
+}
+
+die() { print -ru2 -- "pkgs: $*"; exit 1 }
+say() { print -r -- ":: $*" }
+
+refresh_bar() { qs ipc call pkgs refresh >/dev/null 2>&1 || true }
+
+# The checked-in .SRCINFO, or a fresh one if the PKGBUILD changed since.
+srcinfo() {
+  if [[ -f $1/.SRCINFO && ! $1/PKGBUILD -nt $1/.SRCINFO ]]; then
+    cat $1/.SRCINFO
+  else
+    (cd $1 && makepkg --printsrcinfo 2>/dev/null)
+  fi
+}
+
+version_of() {
+  awk -F' = ' '
+    $1 ~ /^\t?pkgver$/ && v == "" { v = $2 }
+    $1 ~ /^\t?pkgrel$/ && r == "" { r = $2 }
+    $1 ~ /^\t?epoch$/  && e == "" { e = $2 }
+    END { if (v == "") exit 1; print ((e != "" && e != "0") ? e ":" : "") v "-" r }'
+}
+
+names_of() { awk -F' = ' '$1 == "pkgname" { print $2 }' }
+
+vendor_get() { awk -F= -v k=$2 '$1 == k { print substr($0, length(k) + 2); exit }' $1/.vendor }
+
+# "<pkgbase>\t<version>\t<filename>\t<pkgname>\t<build date>" per package in the repo.
+repo_entries() {
+  [[ -r $DB ]] || return 0
+  # bsdtar fails when the pattern matches nothing, i.e. on an empty repo.
+  { bsdtar -xOf $DB '*/desc' 2>/dev/null || true } | awk '
+    function flush() { if (f != "") print b "\t" v "\t" f "\t" n "\t" d; f = b = v = n = d = "" }
+    /^%FILENAME%$/  { flush(); getline; f = $0 }
+    /^%NAME%$/      { getline; n = $0 }
+    /^%BASE%$/      { getline; b = $0 }
+    /^%VERSION%$/   { getline; v = $0 }
+    /^%BUILDDATE%$/ { getline; d = $0 }
+    END { flush() }'
+}
+
+# "<pkgbase>\t<version>" from one AUR request for the given pkgnames.
+aur_versions() {
+  local -a q=()
+  local n
+  for n in $@; q+=(--data-urlencode "arg[]=$n")
+  curl -fsSG --max-time 20 $q $AUR/rpc/v5/info |
+    jq -r '.results[] | [.PackageBase, .Version] | @tsv' | sort -u
+}
+
+# The AUR lists HEAD twice.
+aur_head() {
+  timeout 20 git ls-remote $AUR/$1.git HEAD 2>/dev/null |
+    awk '$2 == "HEAD" && s == "" { s = $1 } END { print s }'
+}
+
+# Our pkgnames that are installed, in .SRCINFO order.
+installed_of() { pacman -Qq $@ 2>/dev/null || true }
+
+# Whether the installed $1 is the very build in the repo (versions alone can
+# tie: chaotic-aur also suffixes pkgrel with .1).
+is_ours() {
+  [[ -n $2 ]] || return 1
+  local d=$(LC_ALL=C pacman -Qi $1 | awk -F' : ' '/^Build Date/ { print $2 }')
+  [[ $(date -d $d +%s) == $2 ]]
+}
+
+cmd_vendor() {
+  (( $# == 1 )) || usage
+  local base=$1 dir=$PKGS/$1
+  [[ ! -e $dir ]] || die "${dir#$ROOT/} already exists"
+  local tmp=$(mktemp -d)
+  trap "rm -rf ${(q)tmp}" EXIT
+  git clone -q $AUR/$base.git $tmp/aur 2>/dev/null || die "cannot clone $AUR/$base.git"
+  [[ -f $tmp/aur/PKGBUILD ]] || die "$base is not an AUR package base"
+  mkdir -p $dir
+  git -C $tmp/aur archive HEAD | bsdtar -xf - -C $dir
+  # The AUR's .gitignore whitelists its own files and would hide our patches.
+  rm -f $dir/.gitignore
+  local version=$(version_of < $dir/.SRCINFO)
+  print -r -- "# The AUR commit this fork is based on; /pkgs-sync moves it forward.
+commit=$(git -C $tmp/aur rev-parse HEAD)
+version=$version" > $dir/.vendor
+  say "vendored $base $version into ${dir#$ROOT/}, unchanged and not committed"
+  say "commit it as-is first, then make your change and give pkgrel a suffix (pkgrel=${version##*-}.1)"
+}
+
+stale_bases() {
+  local -A repo=()
+  local b v f n d dir
+  repo_entries | while IFS=$'\t' read -r b v f n d; do repo[$b]=$v; done
+  for dir in $PKGS/*(N/); do
+    [[ -f $dir/PKGBUILD ]] || continue
+    [[ ${repo[${dir:t}]-} == "$(srcinfo $dir | version_of)" ]] || print -r -- ${dir:t}
+  done
+}
+
+cmd_build() {
+  local -a extra=()
+  if [[ ${1-} == (-f|--force) ]]; then
+    extra+=(--force)
+    shift
+  fi
+  [[ -r $DB ]] || die "no repo at $DB; ./bootstrap creates it"
+  (( $+commands[aur] && $+commands[makechrootpkg] )) || die "needs aurutils and devtools"
+  local -a bases=($@)
+  (( $#bases )) || bases=(${(f)"$(stale_bases)"})
+  (( $#bases )) || { say "nothing to build"; return 0 }
+  mkdir -p $CACHE/src $CACHE/log
+  if [[ ! -d $(aur chroot --path) ]]; then
+    say "creating the build chroot (once; needs root)"
+    aur chroot --create
+  fi
+  local b dir rel
+  for b in $bases; do
+    dir=$PKGS/$b
+    [[ -f $dir/PKGBUILD ]] || die "no package $b in ${PKGS#$ROOT/}"
+    (cd $dir && makepkg --printsrcinfo > .SRCINFO)
+    if [[ -f $dir/.vendor ]]; then
+      rel=$(version_of < $dir/.SRCINFO)
+      rel=${rel##*-}
+      [[ $rel == *.* ]] ||
+        die "$b is a fork: set pkgrel=$rel.1 so pacman replaces the stock build"
+    fi
+    say "building $b (the chroot needs root: touch the YubiKey when asked)"
+    # SRCDEST/LOGDEST keep downloads and logs out of the git tree.
+    (cd $dir && SRCDEST=$CACHE/src LOGDEST=$CACHE/log \
+      aur build --chroot --database=$REPO --no-sync --remove $extra)
+  done
+  refresh_bar
+}
+
+cmd_install() {
+  (( $# == 1 )) || usage
+  local dir=$PKGS/$1
+  [[ -d $dir ]] || die "no package $1 in ${PKGS#$ROOT/}"
+  local -a names=(${(f)"$(srcinfo $dir | names_of)"}) installed=()
+  installed=(${(f)"$(installed_of $names)"})
+  (( $#installed )) && names=($installed)
+  sudo pacman -S $REPO/${^names}
+  refresh_bar
+}
+
+cmd_drop() {
+  (( $# == 1 )) || usage
+  local b=$1 dir=$PKGS/$1
+  [[ -d $dir ]] || die "no package $b in ${PKGS#$ROOT/}"
+  local -a names=(${(f)"$(srcinfo $dir | names_of)"}) files=()
+  local eb v f n d
+  repo_entries | while IFS=$'\t' read -r eb v f n d; do if [[ $eb == "$b" ]]; then files+=($f); fi; done
+  if (( $#files )); then
+    repo-remove -q $DB $names
+    for f in $files; rm -f -- $DBROOT/$f $DBROOT/$f.sig
+  fi
+  rm -rf -- $dir
+  say "dropped $b; the installed build stays until you replace it: yay -S ${names[*]}"
+  refresh_bar
+}
+
+cmd_check() {
+  local json=0
+  [[ ${1-} == --json ]] && json=1
+  local -A repo=() built=() aurv=()
+  local b v f n d dir
+  repo_entries | while IFS=$'\t' read -r b v f n d; do repo[$b]=$v; built[$n]=$d; done
+
+  local -a dirs=() forks=() first=()
+  for dir in $PKGS/*(N/); do
+    [[ -f $dir/PKGBUILD ]] || continue
+    dirs+=($dir)
+    if [[ -f $dir/.vendor ]]; then
+      first=(${(f)"$(srcinfo $dir | names_of)"})
+      forks+=($first[1])
+    fi
+  done
+
+  local err="" out
+  if (( $#forks )); then
+    if out=$(aur_versions $forks); then
+      print -r -- $out | while IFS=$'\t' read -r b v; do if [[ -n $b ]]; then aurv[$b]=$v; fi; done
+    else
+      err="AUR unreachable"
+    fi
+  fi
+
+  local -a rows=() installed=()
+  local info src inst ours kind st base aur head
+  for dir in $dirs; do
+    b=${dir:t}
+    info=$(srcinfo $dir)
+    src=$(version_of <<< $info) || src="?"
+    installed=(${(f)"$(installed_of ${(f)"$(names_of <<< $info)"})"})
+    inst="" ours=false
+    if (( $#installed )); then
+      inst=$(pacman -Q $installed[1])
+      inst=${inst#* }
+      if is_ours $installed[1] "${built[$installed[1]]-}"; then ours=true; fi
+    fi
+    kind=own st=ok base="" aur="" head=""
+    if [[ -f $dir/.vendor ]]; then
+      kind=fork
+      base=$(vendor_get $dir version)
+      if [[ -n $err ]]; then
+        st=unknown
+      elif [[ -z ${aurv[$b]-} ]]; then
+        st=gone
+      else
+        aur=${aurv[$b]}
+        head=$(aur_head $b) || head=""
+        if [[ -z $head ]]; then
+          st=unknown
+          err="AUR git unreachable"
+        elif [[ $head != "$(vendor_get $dir commit)" ]]; then
+          st=behind
+        fi
+      fi
+    fi
+    if [[ $st == (ok|unknown) && ${repo[$b]-} != "$src" ]]; then
+      st=unbuilt
+    # Not ours, and an upgrade won't replace it.
+    elif [[ $st == ok && -n $inst && $ours == false ]] && (( $(vercmp $inst ${repo[$b]}) >= 0 )); then
+      st=stock
+    fi
+    rows+=("$(jq -nc --arg name $b --arg kind $kind --arg status $st --arg src "$src" \
+      --arg repo "${repo[$b]-}" --arg installed "$inst" --argjson ours $ours \
+      --arg base "$base" --arg aur "$aur" \
+      '{$name, $kind, $status, $src, $repo, $installed, $ours, $base, $aur}')")
+  done
+
+  if (( json )); then
+    print -rl -- $rows | jq -cs --arg err "$err" \
+      '{packages: ., error: (if $err == "" then null else $err end)}'
+    return 0
+  fi
+  (( $#rows )) || { say "no packages in ${PKGS#$ROOT/}"; return 0 }
+  print -rl -- $rows | jq -r '[.name, .kind, .status,
+    (if .status == "behind" and .aur == .base then "fork of \(.base), AUR changed the PKGBUILD"
+     elif .status == "behind" then "fork of \(.base), AUR now \(.aur)"
+     elif .status == "gone" then "fork of \(.base), gone from the AUR"
+     elif .status == "unbuilt" then "built \(if .repo == "" then "never" else .repo end), source \(.src)"
+     elif .status == "stock" then "the installed \(.installed) is not our build \(.repo)"
+     elif .installed == "" then "\(.src), not installed"
+     elif .ours then .src
+     else "built \(.repo), \(.installed) installed: update ready" end)] | @tsv' | column -t -s $'\t'
+  [[ -z $err ]] || print -ru2 -- "pkgs: $err; fork status unknown"
+}
+
+cmd=${1-}
+(( $# )) && shift
+case $cmd in
+  vendor|build|install|drop|check) cmd_$cmd "$@" ;;
+  *) usage ;;
+esac

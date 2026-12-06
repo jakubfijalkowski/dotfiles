@@ -136,6 +136,7 @@ function configure_user() {
 
   # Scripts - link individually to ~/.local/bin
   link "$dotfiles_dir/scripts/check-updates" "$HOME/.local/bin/check-updates"
+  link "scripts/pkgs" "$HOME/.local/bin/pkgs"
   link "$dotfiles_dir/scripts/unblock-docker-bridge" "$HOME/.local/bin/unblock-docker-bridge"
   link "$dotfiles_dir/scripts/yubikey-touch-requester" "$HOME/.local/bin/yubikey-touch-requester"
 
@@ -164,8 +165,13 @@ function configure_root() {
   copy "etc/systemd/network/20-wireless.network"
   copy "etc/systemd/network/89-ethernet.network"
 
-  # Package manager
+  # Package manager. pacman.conf lists our local repo (see pkgs/CLAUDE.md),
+  # so its database must exist first or every sync fails on it.
+  install -d -m 755 /srv/pkgs
+  [[ -e /srv/pkgs/dotfiles.db.tar.gz ]] || repo-add -q /srv/pkgs/dotfiles.db.tar.gz
+  chown -R "${SUDO_USER:?run ./bootstrap as your user}:" /srv/pkgs
   copy "etc/pacman.conf"
+  copy "etc/aurutils/pacman-x86_64.conf"
   copy "etc/pacman.d/hooks/98-limine.hook"
   copy "etc/pacman.d/hooks/99-refresh_updates.hook"
 
