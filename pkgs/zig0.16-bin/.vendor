@@ -1,0 +1,3 @@
+# The AUR commit this fork is based on; /pkgs-sync moves it forward.
+commit=96e22b21869b211a755ead79ae5d7f0a97751ce8
+version=0.16.0-1
