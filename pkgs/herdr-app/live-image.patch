@@ -1,0 +1,1083 @@
+Adds live_image, a mod element that shows frames streamed from a Unix socket
+or put by the script, from the unmerged upstream PR (its commit e334393),
+applied to the release we build: https://github.com/herdrdev/herdr-app/pull/1651
+
+diff --git a/api/gpui-kit.d.ts b/api/gpui-kit.d.ts
+index 2bb9a64..38889fd 100644
+--- a/api/gpui-kit.d.ts
++++ b/api/gpui-kit.d.ts
+@@ -20341,6 +20341,40 @@ declare module "gpui-kit" {
+    */
+   export function image(path: string): NativeElement;
+ 
++  /**
++   * A picture the mod keeps replacing (a device simulator's screen, a video, a remote
++   * desktop): the newest frame of `feed`, fitted inside the element (as `object-fit: contain`),
++   * with the element's corner radii. The element's size is its layout's, never the frame's.
++   * Each new frame redraws only the views showing the feed; the script does not run.
++   */
++  export function live_image(feed: LiveImage): NativeElement;
++
++  /**
++   * A feed of frames for `live_image`. It holds only the newest frame and ends with
++   * `release()`, its view, or its mod's reload. Make it in `init` or an event handler.
++   */
++  export interface LiveImage {
++    /**
++     * Shows `bytes`: raw pixels (`"bgra"`, GPUI's order, or `"rgba"`; `width * height * 4`
++     * bytes) or an encoded image (`"encoded"`: PNG, JPEG, ...; decoded off the main thread).
++     */
++    put(bytes: Uint8Array, width: number, height: number, format?: "bgra" | "rgba" | "encoded"): void;
++    /**
++     * Reads frames from the Unix socket at `path` on a thread of its own (they never pass
++     * through the script), reconnecting while the feed lives. Each message: u32 width,
++     * u32 height, u32 length (little endian), then `length` bytes: BGRA when
++     * `length == width * height * 4`, else an encoded image. macOS and Linux; on Windows
++     * it throws, and frames come from `put`.
++     */
++    connect(path: string): void;
++    /** Stops reading the socket; the newest frame stays shown. `connect` starts again. */
++    disconnect(): void;
++    /** Frames received and frames shown since the feed was made. */
++    stats(): { received: number; shown: number };
++    release(): void;
++  }
++  export const LiveImage: { new: () => LiveImage };
++
+   /** The visible items, as a half-open `[start, end)` interval. */
+   export interface ItemRange {
+     start: number;
+diff --git a/crates/herdr-shell/src/engine/quickjs/entity_api.rs b/crates/herdr-shell/src/engine/quickjs/entity_api.rs
+index c193531..6986ea1 100644
+--- a/crates/herdr-shell/src/engine/quickjs/entity_api.rs
++++ b/crates/herdr-shell/src/engine/quickjs/entity_api.rs
+@@ -1270,6 +1270,75 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>)
+         }),
+     )?;
+ 
++    // `LiveImage` feeds, held like a scroll handle: the record owns the feed, so `release()`,
++    // the view going or a reload ends it.
++    let create_live = runtime.clone();
++    globals.set(
++        "__live_image_new",
++        Func::from(move |ctx: Ctx<'_>| -> JsResult<EntityHandle> {
++            refuse_creation_in_render(&ctx, "LiveImage.new()")?;
++            alive(&ctx, &create_live)?
++                .entities()
++                .create_live_image(scope::current_application_generation())
++                .map_err(|_| entity_limit_reached(&ctx))
++        }),
++    )?;
++    let put_live = runtime.clone();
++    globals.set(
++        "__live_image_put",
++        Func::from(
++            move |ctx: Ctx<'_>, handle: EntityHandle, bytes: rquickjs::TypedArray<'_, u8>, width: f64, height: f64, format: String| -> JsResult<()> {
++                let feed = live_feed(&ctx, &put_live, handle)?;
++                let data = bytes
++                    .as_bytes()
++                    .ok_or_else(|| Exception::throw_type(&ctx, "LiveImage.put received a detached Uint8Array"))?;
++                let result = match format.as_str() {
++                    "bgra" | "rgba" => crate::live_image::put_raw(feed, data, width as u32, height as u32, format == "rgba"),
++                    "encoded" | "png" | "jpeg" => crate::live_image::put_encoded(feed, data.to_vec()),
++                    other => Err(format!("unknown LiveImage format `{other}`; expected bgra, rgba or encoded")),
++                };
++                result.map_err(|e| Exception::throw_type(&ctx, &e))
++            },
++        ),
++    )?;
++    let connect_live = runtime.clone();
++    globals.set(
++        "__live_image_connect",
++        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle, path: String| -> JsResult<()> {
++            // A local socket counts as network access to this machine.
++            if !super::host::capabilities().may_reach("localhost") {
++                return Err(Exception::throw_type(
++                    &ctx,
++                    "LiveImage.connect() reads a local socket, which needs network access to `localhost`; add it to capabilities.network.hosts",
++                ));
++            }
++            let feed = live_feed(&ctx, &connect_live, handle)?;
++            crate::live_image::connect(feed, path).map_err(|e| Exception::throw_type(&ctx, &e))
++        }),
++    )?;
++    let disconnect_live = runtime.clone();
++    globals.set(
++        "__live_image_disconnect",
++        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle| -> JsResult<()> {
++            crate::live_image::disconnect(live_feed(&ctx, &disconnect_live, handle)?);
++            Ok(())
++        }),
++    )?;
++    let stats_live = runtime.clone();
++    globals.set(
++        "__live_image_stats",
++        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle| -> JsResult<Vec<f64>> {
++            Ok(crate::live_image::stats(live_feed(&ctx, &stats_live, handle)?))
++        }),
++    )?;
++    let release_live = runtime.clone();
++    globals.set(
++        "__live_image_release",
++        Func::from(move |handle: EntityHandle| {
++            release_live.upgrade().is_some_and(|runtime| runtime.entities().release(handle))
++        }),
++    )?;
++
+     // A virtualized list's scroll position, held for the same reason a focus
+     // handle is: what the script holds is *where a request is left*.
+     // `scroll_to_item` records an index the list consumes during its next
+@@ -2028,6 +2097,13 @@ fn subscribe_calendar(
+     Ok(subscribed)
+ }
+ 
++fn live_feed(ctx: &Ctx<'_>, runtime: &Weak<ShellRuntime>, handle: EntityHandle) -> JsResult<u64> {
++    alive(ctx, runtime)?
++        .entities()
++        .live_image(handle)
++        .ok_or_else(|| Exception::throw_type(ctx, "this LiveImage has been released"))
++}
++
+ fn alive(ctx: &Ctx<'_>, runtime: &Weak<ShellRuntime>) -> JsResult<std::rc::Rc<ShellRuntime>> {
+     runtime
+         .upgrade()
+diff --git a/crates/herdr-shell/src/engine/quickjs/mod.rs b/crates/herdr-shell/src/engine/quickjs/mod.rs
+index 440631b..df0a016 100644
+--- a/crates/herdr-shell/src/engine/quickjs/mod.rs
++++ b/crates/herdr-shell/src/engine/quickjs/mod.rs
+@@ -1123,6 +1123,8 @@ pub(crate) mod exports {
+         "div",
+         "svg",
+         "image",
++        "live_image",
++        "LiveImage",
+         // GPUI's own lazy lists. Base's virtual lists live in `gpui-base`;
+         // these are GPUI's, and are exported where `div` is.
+         "list",
+@@ -7158,6 +7160,24 @@ globalThis.__gpui = (() => {
+     v_flex: () => element(__v_flex()),
+     svg: (path) => element(__svg(String(path))),
+     image: (path) => element(__image(String(path))),
++    live_image: (feed) => {
++      const id = feed?.__liveImage;
++      if (typeof id !== "number") throw new TypeError("live_image(feed) expects a LiveImage");
++      return element(__live_image(String(id)));
++    },
++    LiveImage: {
++      new: () => {
++        const id = __live_image_new();
++        return Object.freeze({
++          __liveImage: id,
++          put: (bytes, width, height, format = "bgra") => __live_image_put(id, bytes, Number(width ?? 0), Number(height ?? 0), String(format)),
++          connect: (path) => __live_image_connect(id, String(path)),
++          disconnect: () => __live_image_disconnect(id),
++          stats: () => { const [received, shown] = __live_image_stats(id); return { received, shown }; },
++          release: () => __live_image_release(id),
++        });
++      },
++    },
+     PathBuilder: {
+       fill: () => pathBuilder(true, 0),
+       stroke: (width) => pathBuilder(false, finitePositive(width, "stroke width")),
+@@ -7623,6 +7643,7 @@ impl ShellRuntime {
+             )?;
+             text_constructor(&globals, "__svg", runtime.clone(), Component::Svg)?;
+             text_constructor(&globals, "__image", runtime.clone(), Component::Image)?;
++            text_constructor(&globals, "__live_image", runtime.clone(), Component::LiveImage)?;
+             text_constructor(
+                 &globals,
+                 "__accordion",
+diff --git a/crates/herdr-shell/src/entities.rs b/crates/herdr-shell/src/entities.rs
+index fc3fcfd..39d959a 100644
+--- a/crates/herdr-shell/src/entities.rs
++++ b/crates/herdr-shell/src/entities.rs
+@@ -175,6 +175,12 @@ enum Record {
+         layout_scale: Cell<f32>,
+         application: Option<Rc<ApplicationGeneration>>,
+     },
++    /// A `LiveImage` feed. Dropping the record ends it: its reader stops and its
++    /// frame leaves the atlas.
++    LiveImage {
++        feed: crate::live_image::FeedGuard,
++        application: Option<Rc<ApplicationGeneration>>,
++    },
+ }
+ 
+ /// A plain scroll area's position and a request consumed during its next layout.
+@@ -328,6 +334,7 @@ impl EntityStore {
+             Record::Dock { .. } => Some("DockArea"),
+             Record::Scroll { .. } => Some("ScrollHandle"),
+             Record::VirtualScroll { .. } => Some("VirtualListScrollHandle"),
++            Record::LiveImage { .. } => Some("LiveImage"),
+         }
+     }
+ 
+@@ -826,6 +833,25 @@ impl EntityStore {
+         })
+     }
+ 
++    /// Creates a `LiveImage` feed and returns its handle.
++    pub(crate) fn create_live_image(
++        &mut self,
++        application: Option<Rc<ApplicationGeneration>>,
++    ) -> Result<EntityHandle, EntityLimitError> {
++        self.push(Record::LiveImage {
++            feed: crate::live_image::FeedGuard::new(),
++            application,
++        })
++    }
++
++    /// The feed behind a handle, if it is still live.
++    pub(crate) fn live_image(&self, handle: EntityHandle) -> Option<u64> {
++        match self.record(handle) {
++            Some(Record::LiveImage { feed, .. }) => Some(feed.id()),
++            _ => None,
++        }
++    }
++
+     /// The scroll position behind a handle, if it is still live and belongs
+     /// here.
+     pub fn virtual_scroll(&self, handle: EntityHandle) -> Option<VirtualListScrollHandle> {
+@@ -1089,6 +1115,9 @@ impl EntityStore {
+                 | Record::VirtualScroll {
+                     application: owner, ..
+                 }
++                | Record::LiveImage {
++                    application: owner, ..
++                }
+                 | Record::Dock {
+                     application: owner, ..
+                 } => owner,
+diff --git a/crates/herdr-shell/src/lib.rs b/crates/herdr-shell/src/lib.rs
+index 475939d..c5f26d4 100644
+--- a/crates/herdr-shell/src/lib.rs
++++ b/crates/herdr-shell/src/lib.rs
+@@ -74,6 +74,7 @@ pub(crate) mod entities;
+ pub(crate) mod error;
+ pub mod host;
+ pub mod host_modules;
++pub(crate) mod live_image;
+ pub(crate) mod materialize;
+ pub mod metrics;
+ pub(crate) mod path;
+diff --git a/crates/herdr-shell/src/live_image.rs b/crates/herdr-shell/src/live_image.rs
+new file mode 100644
+index 0000000..8b36752
+--- /dev/null
++++ b/crates/herdr-shell/src/live_image.rs
+@@ -0,0 +1,429 @@
++//! `live_image(feed)`: a picture a mod keeps replacing, such as a simulator's screen.
++//!
++//! A feed holds only its newest frame. Frames come from the script (`put`) or
++//! from a Unix socket read on a thread of its own (`connect`), so they never pass
++//! through the script. A new frame redraws only the views showing the feed,
++//! without running their script, and the frame it replaced leaves the sprite atlas.
++//!
++//! The socket protocol, one message per frame:
++//!
++//! ```text
++//! u32 width, u32 height, u32 length   (little endian)
++//! length bytes                        BGRA, tightly packed, when length == width * height * 4;
++//!                                     otherwise an encoded image (PNG, JPEG, ...)
++//! ```
++
++use std::cell::{Cell, RefCell};
++use std::collections::{HashMap, HashSet};
++use std::path::PathBuf;
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Arc, Mutex};
++
++use gpui::{App, EntityId, RenderImage, Window};
++
++/// Frames bigger than this are refused: 8K BGRA.
++const MAX_BYTES: usize = 7680 * 4320 * 4;
++
++/// The part of a feed its reader thread shares.
++struct Shared {
++    latest: Mutex<Option<Arc<RenderImage>>>,
++    received: AtomicU64,
++    closed: AtomicBool,
++    /// Bounded to one: a wake already queued covers every frame behind it.
++    wake: async_channel::Sender<()>,
++    /// The connected socket, so releasing the feed can end a blocked read.
++    stream: Mutex<Option<socket::Stream>>,
++    /// Bumped by every `connect` and `disconnect`: a reader from an older one stops.
++    connection: AtomicU64,
++}
++
++impl Shared {
++    /// Ends the current connection and returns the next one's number.
++    fn next_connection(&self) -> u64 {
++        let n = self.connection.fetch_add(1, Ordering::SeqCst) + 1;
++        if let Some(stream) = self.stream.lock().unwrap().take() {
++            socket::close(stream);
++        }
++        n
++    }
++
++    fn publish(&self, frame: RenderImage) {
++        *self.latest.lock().unwrap() = Some(Arc::new(frame));
++        self.received.fetch_add(1, Ordering::Relaxed);
++        let _ = self.wake.try_send(());
++    }
++}
++
++struct Feed {
++    shared: Arc<Shared>,
++    /// Taken by the task that redraws viewers, started when the feed is first shown.
++    wake: Option<async_channel::Receiver<()>>,
++    task: Option<gpui::Task<()>>,
++    viewers: HashSet<EntityId>,
++    /// The frame the views last drew: dropped from the atlas when replaced.
++    shown: Option<Arc<RenderImage>>,
++    shown_count: u64,
++}
++
++thread_local! {
++    static FEEDS: RefCell<HashMap<u64, Feed>> = RefCell::new(HashMap::new());
++    static NEXT: Cell<u64> = const { Cell::new(1) };
++    /// Frames of feeds released where no `App` was at hand, freed from the atlas at the next show.
++    static PENDING_DROPS: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
++}
++
++/// Ends its feed when dropped. The entity record behind a script's `LiveImage` holds one.
++pub(crate) struct FeedGuard(u64);
++
++impl FeedGuard {
++    pub(crate) fn new() -> Self {
++        Self(create())
++    }
++
++    pub(crate) fn id(&self) -> u64 {
++        self.0
++    }
++}
++
++impl Drop for FeedGuard {
++    fn drop(&mut self) {
++        release(self.0, None);
++    }
++}
++
++/// How many feeds are alive (tests).
++#[allow(dead_code)]
++pub(crate) fn live_count() -> usize {
++    FEEDS.with(|f| f.borrow().len())
++}
++
++pub(crate) fn create() -> u64 {
++    let id = NEXT.with(|n| {
++        let id = n.get();
++        n.set(id + 1);
++        id
++    });
++    let (tx, rx) = async_channel::bounded(1);
++    let shared = Arc::new(Shared {
++        latest: Mutex::new(None),
++        received: AtomicU64::new(0),
++        closed: AtomicBool::new(false),
++        wake: tx,
++        stream: Mutex::new(None),
++        connection: AtomicU64::new(0),
++    });
++    FEEDS.with(|f| {
++        f.borrow_mut().insert(
++            id,
++            Feed {
++                shared,
++                wake: Some(rx),
++                task: None,
++                viewers: HashSet::new(),
++                shown: None,
++                shown_count: 0,
++            },
++        )
++    });
++    id
++}
++
++fn shared(id: u64) -> Result<Arc<Shared>, String> {
++    FEEDS
++        .with(|f| f.borrow().get(&id).map(|feed| feed.shared.clone()))
++        .ok_or_else(|| "this LiveImage has been released".to_owned())
++}
++
++/// Raw pixels from the script: `bgra` (GPUI's own order, copied once) or `rgba`.
++pub(crate) fn put_raw(id: u64, bytes: &[u8], width: u32, height: u32, rgba: bool) -> Result<(), String> {
++    let shared = shared(id)?;
++    let frame = raw_frame(bytes.to_vec(), width, height, rgba)?;
++    shared.publish(frame);
++    Ok(())
++}
++
++/// An encoded image from the script (PNG, JPEG, ...), decoded off the main thread.
++pub(crate) fn put_encoded(id: u64, bytes: Vec<u8>) -> Result<(), String> {
++    let shared = shared(id)?;
++    std::thread::Builder::new()
++        .name("live-image-decode".into())
++        .spawn(move || match decode(&bytes) {
++            Ok(frame) => shared.publish(frame),
++            Err(error) => tracing::warn!("live image: {error}"),
++        })
++        .map_err(|e| e.to_string())?;
++    Ok(())
++}
++
++/// Reads frames from the Unix socket at `path` on a thread of its own, and
++/// reconnects while the feed lives, until `disconnect` or another `connect`.
++pub(crate) fn connect(id: u64, path: String) -> Result<(), String> {
++    let shared = shared(id)?;
++    let connection = shared.next_connection();
++    socket::read(shared, PathBuf::from(path), connection)
++}
++
++/// Stops reading the socket; the newest frame stays shown.
++pub(crate) fn disconnect(id: u64) {
++    if let Ok(shared) = shared(id) {
++        shared.next_connection();
++    }
++}
++
++/// Whether the feed has a frame to show (tests).
++#[allow(dead_code)]
++pub(crate) fn has_frame(id: u64) -> bool {
++    shared(id).is_ok_and(|shared| shared.latest.lock().unwrap().is_some())
++}
++
++/// Rust's standard library has no Unix sockets on Windows, so `connect` is refused there.
++#[cfg(unix)]
++mod socket {
++    use super::*;
++    use std::io::Read;
++    use std::os::unix::net::UnixStream;
++    use std::time::Duration;
++
++    pub(super) type Stream = UnixStream;
++
++    pub(super) fn close(stream: Stream) {
++        let _ = stream.shutdown(std::net::Shutdown::Both);
++    }
++
++    impl Shared {
++        /// Whether a reader of `connection` should go on.
++        fn current(&self, connection: u64) -> bool {
++            !self.closed.load(Ordering::Relaxed) && self.connection.load(Ordering::SeqCst) == connection
++        }
++    }
++
++    /// Reads and reconnects until `connection` is replaced or the feed is released.
++    pub(super) fn read(shared: Arc<Shared>, path: PathBuf, connection: u64) -> Result<(), String> {
++        std::thread::Builder::new()
++            .name("live-image-socket".into())
++            .spawn(move || {
++                let mut warned = false;
++                while shared.current(connection) {
++                    match UnixStream::connect(&path) {
++                        Ok(stream) => {
++                            warned = false;
++                            *shared.stream.lock().unwrap() = stream.try_clone().ok();
++                            // Released or disconnected between connecting and storing the stream:
++                            // nobody else will shut it down.
++                            if !shared.current(connection) {
++                                close(stream);
++                                return;
++                            }
++                            if let Err(error) = read_frames(stream, &shared)
++                                && shared.current(connection)
++                            {
++                                tracing::info!("live image {}: {error}", path.display());
++                            }
++                            if shared.current(connection) {
++                                *shared.stream.lock().unwrap() = None;
++                            }
++                        }
++                        Err(error) if !warned => {
++                            warned = true;
++                            tracing::info!("live image {}: {error}; retrying", path.display());
++                        }
++                        Err(_) => {}
++                    }
++                    std::thread::sleep(Duration::from_millis(250));
++                }
++            })
++            .map_err(|e| e.to_string())?;
++        Ok(())
++    }
++
++    fn read_frames(mut stream: UnixStream, shared: &Shared) -> std::io::Result<()> {
++        let mut header = [0u8; 12];
++        loop {
++            stream.read_exact(&mut header)?;
++            let word = |i: usize| u32::from_le_bytes(header[i..i + 4].try_into().unwrap());
++            let (width, height, len) = (word(0), word(4), word(8) as usize);
++            if len > MAX_BYTES {
++                return Err(std::io::Error::other(format!("frame of {len} bytes is too big")));
++            }
++            let mut bytes = vec![0u8; len];
++            stream.read_exact(&mut bytes)?;
++            let frame = if len == width as usize * height as usize * 4 {
++                raw_frame(bytes, width, height, false)
++            } else {
++                decode(&bytes)
++            };
++            match frame {
++                Ok(frame) => shared.publish(frame),
++                Err(error) => tracing::warn!("live image: {error}"),
++            }
++        }
++    }
++}
++
++#[cfg(not(unix))]
++mod socket {
++    use super::*;
++
++    pub(super) type Stream = std::convert::Infallible;
++
++    pub(super) fn close(stream: Stream) {
++        match stream {}
++    }
++
++    pub(super) fn read(_: Arc<Shared>, _: PathBuf, _: u64) -> Result<(), String> {
++        Err("LiveImage.connect() needs a Unix socket, which this platform doesn't have; use put()".to_owned())
++    }
++}
++
++fn raw_frame(mut bytes: Vec<u8>, width: u32, height: u32, rgba: bool) -> Result<RenderImage, String> {
++    let want = width as usize * height as usize * 4;
++    if width == 0 || height == 0 || bytes.len() != want || want > MAX_BYTES {
++        return Err(format!("{width}x{height} needs {want} bytes of pixels, got {}", bytes.len()));
++    }
++    if rgba {
++        for pixel in bytes.chunks_exact_mut(4) {
++            pixel.swap(0, 2);
++        }
++    }
++    let buffer = image::RgbaImage::from_raw(width, height, bytes).ok_or("bad pixel buffer")?;
++    Ok(RenderImage::new([image::Frame::new(buffer)]))
++}
++
++fn decode(bytes: &[u8]) -> Result<RenderImage, String> {
++    let mut data = image::load_from_memory(bytes).map_err(|e| e.to_string())?.into_rgba8();
++    for pixel in data.chunks_exact_mut(4) {
++        pixel.swap(0, 2);
++    }
++    Ok(RenderImage::new([image::Frame::new(data)]))
++}
++
++/// The feed's newest frame for the view being drawn. The view is woken by later
++/// frames, and the frame this one replaced leaves the atlas.
++pub(crate) fn show(id: u64, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
++    let view = window.current_view();
++    let mut stale = None;
++    let frame = FEEDS.with(|f| {
++        let mut feeds = f.borrow_mut();
++        let feed = feeds.get_mut(&id)?;
++        feed.viewers.insert(view);
++        if let Some(rx) = feed.wake.take() {
++            feed.task = Some(cx.spawn(async move |cx| {
++                while rx.recv().await.is_ok() {
++                    // Taken, not copied: a view still showing the feed adds itself back when it
++                    // draws (show), so views that stopped showing it drop out.
++                    let viewers = FEEDS.with(|f| f.borrow_mut().get_mut(&id).map(|feed| std::mem::take(&mut feed.viewers).into_iter().collect::<Vec<_>>()));
++                    let Some(viewers) = viewers else { break };
++                    cx.update(|cx| {
++                        for view in viewers {
++                            cx.notify(view);
++                        }
++                    });
++                }
++            }));
++        }
++        let latest = feed.shared.latest.lock().unwrap().clone();
++        let changed = match (&feed.shown, &latest) {
++            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
++            (None, None) => false,
++            _ => true,
++        };
++        if changed {
++            stale = std::mem::replace(&mut feed.shown, latest.clone());
++            feed.shown_count += 1;
++        }
++        latest
++    });
++    if let Some(stale) = stale {
++        cx.drop_image(stale, Some(window));
++    }
++    for orphan in PENDING_DROPS.with(|p| std::mem::take(&mut *p.borrow_mut())) {
++        cx.drop_image(orphan, Some(window));
++    }
++    frame
++}
++
++/// `[received, shown]` since the feed was made.
++pub(crate) fn stats(id: u64) -> Vec<f64> {
++    FEEDS.with(|f| {
++        f.borrow().get(&id).map_or_else(Vec::new, |feed| {
++            vec![feed.shared.received.load(Ordering::Relaxed) as f64, feed.shown_count as f64]
++        })
++    })
++}
++
++/// Ends the feed: its reader stops, its last frame leaves the atlas.
++pub(crate) fn release(id: u64, cx: Option<&mut App>) -> bool {
++    let Some(feed) = FEEDS.with(|f| f.borrow_mut().remove(&id)) else {
++        return false;
++    };
++    feed.shared.closed.store(true, Ordering::Relaxed);
++    if let Some(stream) = feed.shared.stream.lock().unwrap().take() {
++        socket::close(stream);
++    }
++    if let Some(frame) = feed.shown {
++        match cx {
++            Some(cx) => cx.drop_image(frame, None),
++            None => PENDING_DROPS.with(|p| p.borrow_mut().push(frame)),
++        }
++    }
++    true
++}
++
++#[cfg(all(test, unix))]
++mod tests {
++    use super::*;
++    use std::io::Read;
++    use std::os::unix::net::UnixListener;
++    use std::time::{Duration, Instant};
++
++    #[test]
++    fn dropping_the_guard_stops_the_reader() {
++        let path = format!("/tmp/hli-{}-drop.sock", std::process::id());
++        let _ = std::fs::remove_file(&path);
++        let listener = UnixListener::bind(&path).unwrap();
++        let guard = FeedGuard::new();
++        connect(guard.id(), path.clone()).unwrap();
++        let (mut stream, _) = listener.accept().unwrap();
++        assert_eq!(live_count(), 1);
++        drop(guard);
++        assert_eq!(live_count(), 0);
++        // macOS refuses the option (EINVAL) once the peer has shut down: fine, the read below answers.
++        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
++        let mut byte = [0u8; 1];
++        assert_eq!(stream.read(&mut byte).unwrap(), 0, "the reader closed its end");
++        let _ = std::fs::remove_file(&path);
++    }
++
++    #[test]
++    fn disconnect_keeps_the_frame_and_closes_the_socket() {
++        use std::io::Write;
++        let path = format!("/tmp/hli-{}-disc.sock", std::process::id());
++        let _ = std::fs::remove_file(&path);
++        let listener = UnixListener::bind(&path).unwrap();
++        let guard = FeedGuard::new();
++        let id = guard.id();
++        connect(id, path.clone()).unwrap();
++        let (mut stream, _) = listener.accept().unwrap();
++        let mut frame = Vec::new();
++        for word in [2u32, 2, 16] {
++            frame.extend_from_slice(&word.to_le_bytes());
++        }
++        frame.extend_from_slice(&[0x80; 16]);
++        stream.write_all(&frame).unwrap();
++        let deadline = Instant::now() + Duration::from_secs(2);
++        while stats(id).first() != Some(&1.0) && Instant::now() < deadline {
++            std::thread::sleep(Duration::from_millis(10));
++        }
++        assert_eq!(stats(id).first(), Some(&1.0), "the frame arrived");
++        disconnect(id);
++        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
++        let mut byte = [0u8; 1];
++        assert_eq!(stream.read(&mut byte).unwrap_or(0), 0, "the reader closed its end");
++        assert!(has_frame(id), "the newest frame stays");
++        connect(id, path.clone()).unwrap();
++        listener.set_nonblocking(false).unwrap();
++        let (_again, _) = listener.accept().expect("connect() reads again");
++        drop(guard);
++        let _ = std::fs::remove_file(&path);
++    }
++}
+diff --git a/crates/herdr-shell/src/materialize.rs b/crates/herdr-shell/src/materialize.rs
+index 01bc0dd..2dc3d9e 100644
+--- a/crates/herdr-shell/src/materialize.rs
++++ b/crates/herdr-shell/src/materialize.rs
+@@ -1134,8 +1134,8 @@ fn materialize_component(
+         | Component::Select(_)
+         | Component::Combobox(_)
+         | Component::DatePicker(..) => materialize_overlay_component(runtime, component, parts),
+-        Component::Svg(_) | Component::Image(_) | Component::Path { .. } => {
+-            materialize_media_component(node, id, component, inherited, parts, window, cx)
++        Component::Svg(_) | Component::Image(_) | Component::LiveImage(_) | Component::Path { .. } => {
++            materialize_media_component(runtime, node, id, component, inherited, parts, window, cx)
+         }
+         Component::Accordion(_)
+         | Component::AccordionItem
+@@ -1754,6 +1754,7 @@ fn materialize_overlay_component(
+ 
+ #[inline(never)]
+ fn materialize_media_component(
++    runtime: &Rc<ShellRuntime>,
+     node: &SpecNode,
+     id: SpecId,
+     component: Component,
+@@ -1806,6 +1807,33 @@ fn materialize_media_component(
+             image.style().refine(&refinement);
+             image.into_any_element()
+         }
++        Component::LiveImage(feed) => {
++            warn_unhonoured_a11y(&behavior, "live_image", &[]);
++            // A canvas, not an `img`: an `img` takes the frame's size, and frames may
++            // change size while the layout must not. The frame is fitted inside, as
++            // `object-fit: contain`.
++            let feed = feed.parse::<u64>().ok().and_then(|handle| runtime.entities().live_image(handle));
++            let frame = feed.and_then(|feed| crate::live_image::show(feed, window, cx));
++            let radii = refinement.corner_radii.clone();
++            let mut slot = gpui::canvas(
++                |_, _, _| {},
++                move |bounds, _, window, _| {
++                    let Some(frame) = frame else { return };
++                    let fitted = gpui::ObjectFit::Contain.get_bounds(bounds, frame.size(0));
++                    let rem = window.rem_size();
++                    let px = |r: Option<gpui::AbsoluteLength>| r.map_or(gpui::px(0.), |r| r.to_pixels(rem));
++                    let corners = gpui::Corners {
++                        top_left: px(radii.top_left),
++                        top_right: px(radii.top_right),
++                        bottom_right: px(radii.bottom_right),
++                        bottom_left: px(radii.bottom_left),
++                    };
++                    let _ = window.paint_image(fitted, fitted, corners, frame, 0, false);
++                },
++            );
++            slot.style().refine(&refinement);
++            slot.into_any_element()
++        }
+         Component::Path {
+             fill,
+             background,
+diff --git a/crates/herdr-shell/src/spec.rs b/crates/herdr-shell/src/spec.rs
+index a22ebe7..4a59599 100644
+--- a/crates/herdr-shell/src/spec.rs
++++ b/crates/herdr-shell/src/spec.rs
+@@ -314,6 +314,8 @@ pub(crate) enum Component {
+     AvatarFallback,
+     /// A full-color image, loaded from the application's own directory.
+     Image(String),
++    /// The newest frame of a `LiveImage` feed, by its id.
++    LiveImage(String),
+     /// A native GPUI path. Its geometry is retained in method operations and
+     /// resolved against final element bounds during prepaint.
+     Path {
+@@ -692,6 +694,7 @@ impl Component {
+             Component::OtpInput(_) => "OtpInput",
+             Component::Svg(_) => "svg",
+             Component::Image(_) => "image",
++            Component::LiveImage(_) => "live_image",
+             Component::Accordion(_) => "Accordion",
+             Component::AccordionItem => "AccordionItem",
+             Component::AccordionHeader => "AccordionHeader",
+@@ -1338,6 +1341,7 @@ impl SpecArena {
+             | Component::Switch(value)
+             | Component::Svg(value)
+             | Component::Image(value)
++            | Component::LiveImage(value)
+             | Component::Tabs(value)
+             | Component::Tab(value)
+             | Component::Progress(value)
+diff --git a/crates/herdr-shell/src/tests/live_image.rs b/crates/herdr-shell/src/tests/live_image.rs
+new file mode 100644
+index 0000000..99b66c5
+--- /dev/null
++++ b/crates/herdr-shell/src/tests/live_image.rs
+@@ -0,0 +1,106 @@
++//! How long a `LiveImage` feed lives, and who may connect one.
++
++use super::reload_tasks::App;
++use gpui::TestAppContext;
++
++fn source(build: u32) -> String {
++    format!(
++        "import * as kit from \"gpui-kit\";\n\
++         export default class Feed extends kit.View {{\n\
++           init() {{ this.feed = kit.LiveImage.new(); this.build = {build}; }}\n\
++           render() {{ return kit.div().child(`build ${{this.build}}`); }}\n\
++         }}\n"
++    )
++}
++
++#[gpui::test]
++fn a_feed_lives_with_its_view(cx: &mut TestAppContext) {
++    let mut app = App::new(cx, "live-image-lives", &source(1));
++    let _views = app.copies(1);
++    app.settle();
++    assert_eq!(crate::live_image::live_count(), 1);
++}
++
++#[gpui::test]
++fn release_ends_the_feed(cx: &mut TestAppContext) {
++    let mut app = App::new(
++        cx,
++        "live-image-release",
++        "import * as kit from \"gpui-kit\";\n\
++         export default class Feed extends kit.View {\n\
++           init() { const feed = kit.LiveImage.new(); feed.release(); }\n\
++           render() { return kit.div(); }\n\
++         }\n",
++    );
++    let _views = app.copies(1);
++    app.settle();
++    assert_eq!(crate::live_image::live_count(), 0);
++}
++
++#[gpui::test]
++fn a_reload_releases_the_old_builds_feed(cx: &mut TestAppContext) {
++    let mut app = App::new(cx, "live-image-reload", &source(1));
++    let views = app.copies(1);
++    app.settle();
++    assert_eq!(crate::live_image::live_count(), 1);
++    app.save(&views[0], &source(2)).expect("reload");
++    app.settle();
++    assert_eq!(crate::live_image::live_count(), 1);
++}
++
++const CONNECT_PROBE: &str = r#"
++import { LiveImage, View } from "gpui-kit";
++import { v_flex } from "gpui-base";
++
++export default class Probe extends View {
++  init() {
++    const feed = LiveImage.new();
++    try { feed.connect("/nonexistent/herdr-live-image.sock"); this.state = "connected"; }
++    catch (error) { this.state = `rejected:${error.message}`; }
++    feed.release();
++  }
++  render() { return v_flex().child(this.state); }
++}
++"#;
++
++fn connect_probe(cx: &mut TestAppContext, name: &str, capabilities: crate::Capabilities) -> String {
++    use gpui::IntoElement as _;
++    use std::ops::Deref as _;
++    cx.update(crate::init);
++    crate::set_capabilities(capabilities);
++    let runtime = crate::ShellRuntime::new_isolated().expect("runtime");
++    cx.update(|cx| runtime.set_global(cx));
++    let view_type = runtime.load_source(name, CONNECT_PROBE).expect("load");
++    let window = cx.add_window(|_, _| Blank);
++    let mut context = gpui::VisualTestContext::from_window(*window.deref(), cx);
++    let view = context
++        .update(|window, cx| runtime.instantiate_view(&view_type, window, cx))
++        .expect("view");
++    context.run_until_parked();
++    let drawn = view.clone();
++    context.draw(gpui::Point::default(), gpui::size(gpui::px(400.), gpui::px(300.)), move |_, _| {
++        drawn.into_any_element()
++    });
++    context.update(|_, cx| view.read(cx).snapshot().map(crate::RenderSnapshot::debug_tree).unwrap_or_default())
++}
++
++#[gpui::test]
++fn connect_needs_network_access(cx: &mut TestAppContext) {
++    let rendered = connect_probe(cx, "live-image-denied.js", crate::Capabilities::new());
++    assert!(rendered.contains("rejected:") && rendered.contains("capabilities.network.hosts"), "{rendered}");
++}
++
++#[gpui::test]
++fn connect_is_allowed_with_access_to_localhost(cx: &mut TestAppContext) {
++    let granted = crate::Capabilities::new().network_hosts(["localhost".to_owned()]);
++    let rendered = connect_probe(cx, "live-image-granted.js", granted);
++    assert!(rendered.contains("connected"), "{rendered}");
++}
++
++struct Blank;
++
++impl gpui::Render for Blank {
++    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
++        gpui::div()
++    }
++}
+diff --git a/crates/herdr-shell/src/tests/mod.rs b/crates/herdr-shell/src/tests/mod.rs
+index d36f969..a047529 100644
+--- a/crates/herdr-shell/src/tests/mod.rs
++++ b/crates/herdr-shell/src/tests/mod.rs
+@@ -11,6 +11,7 @@ mod dock;
+ mod fs;
+ mod host_api;
+ mod http_request;
++mod live_image;
+ mod network;
+ mod process;
+ mod reload_tasks;
+diff --git a/crates/herdr-shell/src/tests/reload_tasks.rs b/crates/herdr-shell/src/tests/reload_tasks.rs
+index 5ed1759..a117e8e 100644
+--- a/crates/herdr-shell/src/tests/reload_tasks.rs
++++ b/crates/herdr-shell/src/tests/reload_tasks.rs
+@@ -16,7 +16,7 @@ impl gpui::Render for Empty {
+     }
+ }
+ 
+-struct App {
++pub(super) struct App {
+     runtime: Rc<ShellRuntime>,
+     context: VisualTestContext,
+     directory: PathBuf,
+@@ -24,7 +24,7 @@ struct App {
+ }
+ 
+ impl App {
+-    fn new(cx: &mut TestAppContext, name: &str, source: &str) -> Self {
++    pub(super) fn new(cx: &mut TestAppContext, name: &str, source: &str) -> Self {
+         cx.update(crate::init);
+         let runtime = ShellRuntime::new_isolated().expect("runtime");
+         let revision = Rc::new(Cell::new(0));
+@@ -41,7 +41,7 @@ impl App {
+     }
+ 
+     /// Copies of one loaded application, like one mod shown in several blocks.
+-    fn copies(&mut self, count: usize) -> Vec<Entity<ScriptView>> {
++    pub(super) fn copies(&mut self, count: usize) -> Vec<Entity<ScriptView>> {
+         let (runtime, directory) = (self.runtime.clone(), self.directory.clone());
+         self.context.update(|window, cx| {
+             (0..count)
+@@ -53,7 +53,7 @@ impl App {
+         })
+     }
+ 
+-    fn save(&mut self, view: &Entity<ScriptView>, source: &str) -> anyhow::Result<()> {
++    pub(super) fn save(&mut self, view: &Entity<ScriptView>, source: &str) -> anyhow::Result<()> {
+         std::fs::write(self.directory.join("main.js"), source).expect("source");
+         self.revision.set(self.revision.get() + 1);
+         let (runtime, directory) = (self.runtime.clone(), self.directory.clone());
+@@ -61,7 +61,7 @@ impl App {
+             .update(|window, cx| crate::watch::reload(&runtime, view, &directory, "main.js", window, cx))
+     }
+ 
+-    fn settle(&mut self) {
++    pub(super) fn settle(&mut self) {
+         self.context.executor().advance_clock(Duration::from_millis(50));
+         self.context.run_until_parked();
+     }
+diff --git a/crates/herdr-shell/src/typings.rs b/crates/herdr-shell/src/typings.rs
+index 3ec7ca4..881a2ef 100644
+--- a/crates/herdr-shell/src/typings.rs
++++ b/crates/herdr-shell/src/typings.rs
+@@ -2137,6 +2137,40 @@ const ELEMENTS: &str = r#"
+    */
+   export function image(path: string): NativeElement;
+ 
++  /**
++   * A picture the mod keeps replacing (a device simulator's screen, a video, a remote
++   * desktop): the newest frame of `feed`, fitted inside the element (as `object-fit: contain`),
++   * with the element's corner radii. The element's size is its layout's, never the frame's.
++   * Each new frame redraws only the views showing the feed; the script does not run.
++   */
++  export function live_image(feed: LiveImage): NativeElement;
++
++  /**
++   * A feed of frames for `live_image`. It holds only the newest frame and ends with
++   * `release()`, its view, or its mod's reload. Make it in `init` or an event handler.
++   */
++  export interface LiveImage {
++    /**
++     * Shows `bytes`: raw pixels (`"bgra"`, GPUI's order, or `"rgba"`; `width * height * 4`
++     * bytes) or an encoded image (`"encoded"`: PNG, JPEG, ...; decoded off the main thread).
++     */
++    put(bytes: Uint8Array, width: number, height: number, format?: "bgra" | "rgba" | "encoded"): void;
++    /**
++     * Reads frames from the Unix socket at `path` on a thread of its own (they never pass
++     * through the script), reconnecting while the feed lives. Each message: u32 width,
++     * u32 height, u32 length (little endian), then `length` bytes: BGRA when
++     * `length == width * height * 4`, else an encoded image. macOS and Linux; on Windows
++     * it throws, and frames come from `put`.
++     */
++    connect(path: string): void;
++    /** Stops reading the socket; the newest frame stays shown. `connect` starts again. */
++    disconnect(): void;
++    /** Frames received and frames shown since the feed was made. */
++    stats(): { received: number; shown: number };
++    release(): void;
++  }
++  export const LiveImage: { new: () => LiveImage };
++
+   /** The visible items, as a half-open `[start, end)` interval. */
+   export interface ItemRange {
+     start: number;
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 9db5374..c189f88 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -46,7 +46,7 @@ Mods use **gpui-kit** (its gpui-shell): JavaScript that describes **GPUI**
+ elements, a native GPU UI (`div()`, flex, children,
+ `.on_click`). There's no DOM: the script describes, Rust draws. Background:
+ https://gpui-kit.com. The Herdr app carries its own copy with additions
+-(`frames`, `loop`), so **the type files here are the truth**:
++(`frames`, `loop`, `live_image`), so **the type files here are the truth**:
+ `gpui-kit.d.ts` for elements and `herdr.d.ts` for the app's data and
+ commands. They're rewritten on every start to match this version.
+ 
+@@ -1388,6 +1388,14 @@ Tab indents by 2 spaces. Set `tab_size` (1 to 16) for the number of spaces per
+ indent and the spacing of the indent guides. Set `hard_tabs: true` to insert
+ literal tabs. The text renderer chooses the displayed width of tab characters.
+ Once a file's style is known, call `state.set_tab_size(4, false)`.
++`live_image(feed)` shows a picture the mod keeps replacing (a simulator's
++screen, a video). Make `this.feed = LiveImage.new()` (from `gpui-kit`) in `init`.
++`feed.put(bytes, width, height, "bgra" | "rgba" | "encoded")` shows a new frame;
++`feed.connect(socketPath)` reads frames from a Unix socket on a thread of its own,
++so they never pass through the script (macOS and Linux). A new frame redraws
++only the views showing the feed, without running their script. The frame fits
++inside the element (`object-fit: contain`) with its corner radii; the element's
++size is its layout's. `release()`, the view going or a reload ends the feed.
+ A viewer opens beside the shell as a pane: `pane.split {direction, mod, props: { file }}`.
+ The full surface is in `gpui-kit.d.ts` next to this file.
+ 
+diff --git a/scripts/api-lock.test.ts b/scripts/api-lock.test.ts
+index d3c75af..b32684b 100644
+--- a/scripts/api-lock.test.ts
++++ b/scripts/api-lock.test.ts
+@@ -32,6 +32,7 @@ const KITCHEN_SINK_ALLOWLIST = new Map<string, string>([
+   ["net::Socket.read", "TCP socket instance method; covered by herdr-shell network tests"],
+   ["net::Socket.write", "TCP socket instance method; covered by herdr-shell network tests"],
+   ["net::Socket.close", "TCP socket instance method; covered by herdr-shell network tests"],
++  ["gpui-kit::LiveImage.connect", "reads a real Unix socket on its own thread; covered by herdr-shell live_image tests"],
+   ["websocket::WebSocket", "opens a real WebSocket; covered by herdr-shell network tests"],
+   ["websocket::WebSocket.connect", "opens a real WebSocket; covered by herdr-shell network tests"],
+   ["websocket::WebSocketSocket.read", "WebSocket instance method; covered by herdr-shell network tests"],
+diff --git a/tests/fixtures/kitchen-sink/main.js b/tests/fixtures/kitchen-sink/main.js
+index ce5d08d..b691407 100644
+--- a/tests/fixtures/kitchen-sink/main.js
++++ b/tests/fixtures/kitchen-sink/main.js
+@@ -4,6 +4,8 @@ import {
+   div,
+   svg,
+   image,
++  live_image,
++  LiveImage,
+   list,
+   uniform_list,
+   PathBuilder,
+@@ -239,6 +241,12 @@ export default class KitchenSink extends View {
+     this.vListHandle.scroll_to_bottom();
+     this.scrollHandle.scroll_to_item(0);
+ 
++    // Live image feed
++    this.liveFeed = LiveImage.new();
++    this.liveFeed.put(new Uint8Array([0, 128, 255, 255]), 1, 1, "bgra");
++    this.liveFeed.disconnect();
++    this.liveFeed.stats();
++
+     // Retained input states
+     this.input = InputState.new({ placeholder: "Type here", value: "hello" });
+     this.input.set_value("hello");
+@@ -537,6 +545,7 @@ export default class KitchenSink extends View {
+     this.calendar.release();
+     this.scrollHandle.release();
+     this.vListHandle.release();
++    this.liveFeed.release();
+     this.dock.release();
+     this.keyFocus.release();
+     this.altFocus.release();
+@@ -848,6 +857,7 @@ export default class KitchenSink extends View {
+           .gap(4)
+           .child(svg("icon.svg").size(16).spin(1200))
+           .child(image("pixel.png").size(16).loop("opacity", { from: 0.5, to: 1, period: 1000 }))
++          .child(live_image(this.liveFeed).size(16).rounded(4))
+           .child(div().frames(["-", "\\", "|", "/"], 100))
+           .child(window.paint_path(fillPath, grad).size(24))
+           .child(window.paint_path(strokePath, "#38bdf8").size(24))
