@@ -152,6 +152,7 @@ function configure_user() {
 
   # Scripts - link individually to ~/.local/bin
   link "scripts/check-updates" "$HOME/.local/bin/check-updates"
+  link "scripts/claude-usage" "$HOME/.local/bin/claude-usage"
   link "scripts/pkgs" "$HOME/.local/bin/pkgs"
   link "scripts/unblock-docker-bridge" "$HOME/.local/bin/unblock-docker-bridge"
   link "scripts/yubikey-touch-requester" "$HOME/.local/bin/yubikey-touch-requester"

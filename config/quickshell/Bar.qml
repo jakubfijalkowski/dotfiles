@@ -43,6 +43,7 @@ PanelWindow {
         Updates {}
         Pkgs {}
         FailedUnits {}
+        ClaudeUsage {}
         BluetoothModule {}
         Volume {}
         ClockDate {}

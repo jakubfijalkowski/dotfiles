@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Print Claude's plan usage limits as one JSON record for the bar.
+
+Asks the endpoint Claude Code's own /usage screen reads, with the OAuth login
+Claude Code keeps. The login is only ever read, as Omarchy's agents panel
+does: refreshing it here would rotate the refresh token out from under Claude
+Code, so a lapsed token waits for Claude Code to renew it on its next run.
+
+Record: {plan, status, detail, stale, fetchedAt, retrySoon,
+         limits: [{key, label, percent, resetsAt}]}
+  status: "" | "paused" | "expired" | "signed-out" | "unavailable"
+  percent is 0-100; resetsAt is ISO 8601 or "".
+"""
+
+import argparse
+import email.utils
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+ENDPOINT = "https://api.anthropic.com/api/oauth/usage"
+# An answer this young stands in for a probe unless --force.
+REUSE_SECONDS = 60
+# The endpoint 429s readily, and a 429 only says "ask later": numbers this
+# recent still describe the account.
+CURRENT_ENOUGH_SECONDS = 900
+RETRY_AFTER_DEFAULT = 300
+RETRY_AFTER_MAX = 3600
+
+CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+# Claude Code keeps its profile beside the default config dir, inside a custom one.
+PROFILE = (CONFIG_DIR if "CLAUDE_CONFIG_DIR" in os.environ else Path.home()) / ".claude.json"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "claude-usage" / "limits.json"
+
+
+def read_json(path):
+  try:
+    with open(path) as f:
+      data = json.load(f)
+    return data if isinstance(data, dict) else {}
+  except (OSError, ValueError):
+    return {}
+
+
+def now_ms():
+  return int(time.time() * 1000)
+
+
+def number(value):
+  return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def parse_time(value):
+  if not isinstance(value, str) or not value:
+    return None
+  try:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+  except ValueError:
+    return None
+
+
+# Credentials keep the tier the token was minted with and a refresh doesn't
+# restamp it; the profile is refetched against the account, so ask it first.
+def plan_label(login, profile):
+  account = profile.get("oauthAccount") or {}
+  tier = str(account.get("userRateLimitTier") or login.get("rateLimitTier") or "")
+  sub = str(login.get("subscriptionType") or "")
+  max_tier = re.search(r"max_(\d+x)", tier)
+  tier_name = f"Max {max_tier.group(1)}" if max_tier else ""
+  sub_name = sub.capitalize()
+  if sub == "max":
+    return tier_name or sub_name
+  return " · ".join(part for part in (sub_name, tier_name) if part)
+
+
+def window(key, label, bucket):
+  if not isinstance(bucket, dict) or bucket.get("utilization") is None:
+    return None
+  return {"key": key, "label": label, "percent": number(bucket["utilization"]),
+          "resetsAt": bucket.get("resets_at") or ""}
+
+
+# Model-scoped allowances show up only in the `limits` array; the matching
+# flat buckets (seven_day_opus, …) stay null while it carries them.
+def scoped_limits(payload):
+  out = []
+  for entry in payload.get("limits") or []:
+    if not isinstance(entry, dict) or not str(entry.get("kind", "")).endswith("_scoped"):
+      continue
+    scope = entry.get("scope") or {}
+    name = ((scope.get("model") or {}).get("display_name")
+            or (scope.get("surface") or {}).get("display_name"))
+    if not name or entry.get("percent") is None:
+      continue
+    period = "session" if str(entry["kind"]).startswith("five_hour") else "weekly"
+    out.append({"key": "scoped", "label": f"{name} ({period})",
+                "percent": number(entry["percent"]), "resetsAt": entry.get("resets_at") or ""})
+  if not out:
+    for key, name in (("seven_day_opus", "Opus"), ("seven_day_sonnet", "Sonnet")):
+      w = window("scoped", f"{name} (weekly)", payload.get(key))
+      if w:
+        out.append(w)
+  return out
+
+
+def parse_limits(payload):
+  limits = [window("session", "Session", payload.get("five_hour")),
+            window("weekly", "Weekly", payload.get("seven_day"))]
+  return [w for w in limits if w] + scoped_limits(payload)
+
+
+# A window whose reset has passed is an untouched allowance, not an unknown one.
+def settle(limits):
+  now = time.time()
+  out = []
+  for w in limits:
+    reset = parse_time(w.get("resetsAt"))
+    out.append({**w, "percent": 0, "resetsAt": ""} if reset is not None and reset <= now else w)
+  return out
+
+
+def retry_after(headers):
+  value = (headers or {}).get("Retry-After", "")
+  try:
+    seconds = int(value)
+  except ValueError:
+    parsed = email.utils.parsedate_to_datetime(value) if value else None
+    seconds = int(parsed.timestamp() - time.time()) if parsed else RETRY_AFTER_DEFAULT
+  return max(0, min(seconds, RETRY_AFTER_MAX))
+
+
+def probe(token):
+  request = urllib.request.Request(ENDPOINT, headers={
+    "Authorization": "Bearer " + token,
+    "anthropic-beta": "oauth-2025-04-20",
+    "Accept": "application/json",
+  })
+  try:
+    with urllib.request.urlopen(request, timeout=10) as response:
+      return {"payload": json.load(response)}
+  except urllib.error.HTTPError as error:
+    return {"status": error.code, "headers": error.headers}
+  except (urllib.error.URLError, TimeoutError, ConnectionError):
+    return {"transport": True}
+  except ValueError:
+    return {"status": "bad-json"}
+
+
+def save_cache(cache):
+  CACHE.parent.mkdir(parents=True, exist_ok=True)
+  tmp = CACHE.with_suffix(".tmp")
+  fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+  with os.fdopen(fd, "w") as f:
+    json.dump(cache, f)
+  os.replace(tmp, CACHE)
+
+
+def hhmm(epoch_ms):
+  return datetime.fromtimestamp(epoch_ms / 1000).strftime("%H:%M")
+
+
+def collect(force):
+  creds = read_json(CONFIG_DIR / ".credentials.json")
+  login = creds.get("claudeAiOauth") or {}
+  token = login.get("accessToken")
+  record = {"plan": plan_label(login, read_json(PROFILE)), "status": "", "detail": "",
+            "stale": False, "fetchedAt": 0, "retrySoon": False, "limits": []}
+  if not token:
+    record["status"] = "signed-out"
+    record["detail"] = "Not signed in to Claude Code. Run `claude auth login`."
+    return record
+
+  # Another sign-in never shows this one's numbers.
+  account = login.get("accountUuid") or ""
+  cache = read_json(CACHE)
+  if cache.get("account") != account:
+    cache = {"account": account}
+  fetched = number(cache.get("fetchedAt"))
+  age = (now_ms() - fetched) / 1000 if fetched else None
+  record["limits"] = settle(cache.get("limits") or [])
+  record["fetchedAt"] = fetched
+
+  def keep(detail, current=False):
+    record["stale"] = bool(record["limits"]) and not current
+    record["detail"] = detail
+    if not record["limits"]:
+      record["status"] = "unavailable"
+
+  expires = number(login.get("expiresAt"))
+  if expires and now_ms() >= expires:
+    if number(login.get("refreshTokenExpiresAt")) > now_ms():
+      record["status"] = "paused"
+      record["detail"] = "Claude Code's sign-in token lapsed. Start Claude Code to renew it; signing in again isn't needed."
+    else:
+      record["status"] = "expired"
+      record["detail"] = "Claude Code's sign-in expired. Run `claude auth login`."
+    record["stale"] = bool(record["limits"])
+    return record
+
+  if age is not None and 0 <= age < REUSE_SECONDS and not force:
+    return record
+
+  retry_at = number(cache.get("retryAt"))
+  if retry_at > now_ms():
+    keep(f"Usage checks are rate limited until {hhmm(retry_at)}.",
+         current=age is not None and age < CURRENT_ENOUGH_SECONDS)
+    return record
+
+  answer = probe(token)
+  if "payload" in answer and isinstance(answer["payload"], dict):
+    limits = parse_limits(answer["payload"])
+    if limits:
+      cache = {"account": account, "fetchedAt": now_ms(), "limits": limits, "payload": answer["payload"]}
+      save_cache(cache)
+      record.update(limits=settle(limits), fetchedAt=cache["fetchedAt"])
+      return record
+    keep("The usage endpoint answered no limits.")
+    return record
+
+  status = answer.get("status")
+  if answer.get("transport"):
+    record["retrySoon"] = True
+    keep("Couldn't reach Anthropic. Retrying shortly.")
+  elif status == 429:
+    cache["retryAt"] = now_ms() + 1000 * retry_after(answer.get("headers"))
+    save_cache(cache)
+    keep(f"Usage checks are rate limited until {hhmm(cache['retryAt'])}.",
+         current=age is not None and age < CURRENT_ENOUGH_SECONDS)
+  elif status in (401, 403):
+    keep("Anthropic refused Claude Code's sign-in. Start Claude Code, or run `claude auth login`.")
+    record["status"] = "expired"
+  else:
+    keep(f"The usage endpoint answered {status}.")
+  return record
+
+
+def main():
+  parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+  parser.add_argument("--force", action="store_true", help="probe even if a fresh answer is cached")
+  args = parser.parse_args()
+  try:
+    record = collect(args.force)
+  except Exception as error:  # the bar reads stdout only; never leave it empty
+    print(f"claude-usage: {error!r}", file=sys.stderr)
+    record = {"plan": "", "status": "unavailable", "detail": "claude-usage failed; see its stderr.",
+              "stale": False, "fetchedAt": 0, "retrySoon": False, "limits": []}
+  print(json.dumps(record))
+
+
+if __name__ == "__main__":
+  main()

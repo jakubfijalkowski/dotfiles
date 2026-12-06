@@ -119,10 +119,18 @@ picks up the fix on the next save. The autostart process runs as
 - Behaviors that must keep working: module actions (clicks, wheel scrolling),
   the calendar drawer (wheel over the pill or the calendar shifts months,
   middle click resets to the current month), locale-aware date via `LC_TIME`,
-  and the custom scripts in `~/.local/bin` (`check-updates`, `pkgs`,
-  `yubikey-touch-requester`). The YubiKey pill reads
+  and the custom scripts in `~/.local/bin` (`check-updates`, `claude-usage`,
+  `pkgs`, `yubikey-touch-requester`). The YubiKey pill reads
   `yubikey-touch-detector`'s socket directly; the script only names who
   asked for the touch and snapshots their process chains for the drawer.
+- **The Claude usage pill only ever reads Claude Code's login.**
+  `claude-usage` asks the undocumented `api/oauth/usage` endpoint (what
+  Claude Code's `/usage` reads) with the token in `~/.claude/.credentials.json`,
+  and never refreshes it: that would rotate the refresh token out from under
+  Claude Code (Omarchy's agents panel holds the same rule). A lapsed token
+  shows as `paused` until Claude Code renews it. The endpoint 429s readily, so
+  keep polls ≥ 5 min; the script caches in `~/.cache/claude-usage/` and
+  honours `Retry-After`.
 
 ## Managing
 
@@ -134,10 +142,12 @@ picks up the fix on the next save. The autostart process runs as
   `qs ipc call yubikey toggle` (only while a touch request is showing),
   `qs ipc call units toggle` (only while a unit has failed),
   `qs ipc call pkgs toggle` (only while a package in `~/.dotfiles/pkgs`
-  needs a hand),
+  needs a hand), `qs ipc call claude toggle` (only while signed in to
+  Claude Code),
   `qs ipc call tray menu <index>` (the nth tray icon's menu drawer) — plus
   `qs ipc call bluetooth connect <name>|disconnect <name>`,
   `qs ipc call mpris playpause|next|previous`, `qs ipc call units refresh`,
+  `qs ipc call claude refresh` (forces a usage check),
   `qs ipc call pkgs refresh` (the `pkgs` script calls it after a build or
   drop) and `qs ipc call updates refresh` (wired to a pacman hook,
   `etc/pacman.d/hooks/99-refresh_updates.hook`, for instant update-count

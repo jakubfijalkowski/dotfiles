@@ -50,7 +50,7 @@ a whole directory (`~/.config/quickshell` → `config/quickshell`,
 |---|---|---|
 | `config/` | `~/.config/` | quickshell, hypr, nvim (each with its own CLAUDE.md), plus bat, ghostty, walker, wpaperd, satty, fontconfig, systemd, uwsm, wireplumber, Code |
 | `zsh/`, `zshrc` | `~/.zsh/`, `~/.zshrc` | `zshrc` sources the `zsh/*.zsh` modules; `~/.local/zshrc` holds per-machine overrides (untracked) |
-| `scripts/` | `~/.local/bin/` | `check-updates`, `pkgs`, `yubikey-touch-requester`, `unblock-docker-bridge` — referenced by the bar and keybinds |
+| `scripts/` | `~/.local/bin/` | `check-updates`, `claude-usage`, `pkgs`, `yubikey-touch-requester`, `unblock-docker-bridge` — referenced by the bar and keybinds |
 | `pkgs/` | — | our own and forked AUR packages (PKGBUILDs), built into the `[dotfiles]` repo at `/srv/pkgs`; see `pkgs/CLAUDE.md` |
 | `etc/` | `/etc/` | system files (pacman, aurutils, systemd-networkd, sddm, pam, udev, iwd) — copies, not links: editing these needs **root**, and they are not hot-reloaded |
 | `packages/` | — | pacman/AUR package manifests: `base` (explicit repo pkgs), `aur`, `amd`. Kept in sync with what's installed |
