@@ -41,6 +41,7 @@ PanelWindow {
 
         Yubikey {}
         Updates {}
+        Pkgs {}
         FailedUnits {}
         BluetoothModule {}
         Volume {}

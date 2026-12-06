@@ -119,7 +119,7 @@ picks up the fix on the next save. The autostart process runs as
 - Behaviors that must keep working: module actions (clicks, wheel scrolling),
   the calendar drawer (wheel over the pill or the calendar shifts months,
   middle click resets to the current month), locale-aware date via `LC_TIME`,
-  and the custom scripts in `~/.local/bin` (`check-updates`,
+  and the custom scripts in `~/.local/bin` (`check-updates`, `pkgs`,
   `yubikey-touch-requester`). The YubiKey pill reads
   `yubikey-touch-detector`'s socket directly; the script only names who
   asked for the touch and snapshots their process chains for the drawer.
@@ -133,10 +133,13 @@ picks up the fix on the next save. The autostart process runs as
   `qs ipc call calendar toggle`, `qs ipc call power toggle`,
   `qs ipc call yubikey toggle` (only while a touch request is showing),
   `qs ipc call units toggle` (only while a unit has failed),
+  `qs ipc call pkgs toggle` (only while a package in `~/.dotfiles/pkgs`
+  needs a hand),
   `qs ipc call tray menu <index>` (the nth tray icon's menu drawer) — plus
   `qs ipc call bluetooth connect <name>|disconnect <name>`,
-  `qs ipc call mpris playpause|next|previous`, `qs ipc call units refresh`
-  and `qs ipc call updates refresh` (wired to a pacman hook,
+  `qs ipc call mpris playpause|next|previous`, `qs ipc call units refresh`,
+  `qs ipc call pkgs refresh` (the `pkgs` script calls it after a build or
+  drop) and `qs ipc call updates refresh` (wired to a pacman hook,
   `etc/pacman.d/hooks/99-refresh_updates.hook`, for instant update-count
   refreshes). Notifications expose
   `qs ipc call notifs dismissAll|dismissLast|activateLast|toggleDnd` and
