@@ -3,7 +3,7 @@
 _basename="zig"
 pkgver=0.16.0
 _pkgver="${pkgver%.*}"
-pkgrel=1
+pkgrel=1.1 # dotfiles: in [dotfiles] as herdr-app's build dependency; the chroot has no AUR
 
 declare -Ag _arch=(
   ['aarch64']='aarch64'
@@ -68,9 +68,10 @@ verify() {
   local source_url="${!source_array}"
   local source_artifact="${source_url##*/}"
 
+  # dotfiles: verify() runs in $startdir, but downloads land in $SRCDEST when it's set
   minisign -V \
     -P "${ziglang_minisign}" \
-    -m "${source_artifact}"
+    -m "${SRCDEST}/${source_artifact}"
 }
 
 package() {
