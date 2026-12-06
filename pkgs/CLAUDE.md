@@ -16,10 +16,11 @@ repo `[dotfiles]` at `/srv/pkgs`. That repo is listed **first** in
   - `commit=` is the AUR commit the copy is based on;
   - `version=` is that commit's version.
 
-  `pkgs check` compares them with the AUR. The bar's Packages pill lists
-  forks the AUR has moved past (or removed). Clicking one opens Claude on
-  `/pkgs-sync`, which rebases the fork or drops it
-  (`.claude/skills/pkgs-sync`).
+  `/pkgs-fork` (`.claude/skills/pkgs-fork`) creates and changes a fork.
+  `pkgs check` compares forks with the AUR, and the bar's Packages pill lists
+  the ones the AUR has moved past (or removed). Clicking one opens Claude on
+  `/pkgs-sync` (`.claude/skills/pkgs-sync`), which rebases the fork or drops
+  it.
 - **Own** packages have no `.vendor` and nothing upstream to track.
 
 ## Rules
@@ -33,7 +34,14 @@ repo `[dotfiles]` at `/srv/pkgs`. That repo is listed **first** in
   Commit that copy as-is (`pkgs: vendor <pkgbase> <version>`), then the
   change, so `git log -p` shows our part on its own.
 - **Fixes to the program are patch files.** List them in `source=`, apply them
-  in `prepare()`, and update the checksums (`updpkgsums`).
+  in `prepare()`, and update the checksums
+  (`SRCDEST=~/.cache/pkgs/src updpkgsums`; without `SRCDEST` the downloads
+  land here).
+- **Mark our changes.** Put a `# dotfiles: <why>` comment next to each change
+  in the PKGBUILD, and a line saying what and why at the top of each patch.
+  `/pkgs-sync` reads these to tell whether the AUR has caught up.
+- **Test with `pkgs build`, never `makepkg -si`.** Never install anything
+  from here by hand.
 - **Keep `.SRCINFO` current.** `pkgs build` rewrites it and `pkgs check`
   reads it.
 - **Nothing built goes into git.** Packages land in `/srv/pkgs`, downloads in

@@ -108,7 +108,7 @@ cmd_vendor() {
 commit=$(git -C $tmp/aur rev-parse HEAD)
 version=$version" > $dir/.vendor
   say "vendored $base $version into ${dir#$ROOT/}, unchanged and not committed"
-  say "commit it as-is first, then make your change and give pkgrel a suffix (pkgrel=${version##*-}.1)"
+  say "next: /pkgs-fork $base <change> in Claude, or commit it as-is, then change it with pkgrel=${version##*-}.1"
 }
 
 stale_bases() {

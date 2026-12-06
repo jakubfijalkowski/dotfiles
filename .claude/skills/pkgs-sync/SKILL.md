@@ -27,7 +27,9 @@ Work in the session scratchpad. Never clone or extract into the dotfiles.
    - our change: `git diff --no-index <base-dir> pkgs/<pkgbase>`.
 
    Leave `.vendor`, `.gitignore` (vendoring strips it) and `.SRCINFO`
-   (regenerated) out of both comparisons. If the base commit is gone from the
+   (regenerated) out of both comparisons. Our changes carry `# dotfiles:`
+   comments in the PKGBUILD, and each patch says at its top what it fixes and
+   why: use these to judge whether upstream has caught up. If the base commit is gone from the
    clone because history was rewritten, say so and compare against the AUR
    version in `.vendor`'s `version` instead.
 

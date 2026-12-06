@@ -20,8 +20,8 @@ before editing — it is the source of truth for that stack:
 - `config/nvim/CLAUDE.md` — the Neovim config (lazy.nvim, native LSP): targets
   latest Neovim, prefers native APIs and cutting-edge plugins.
 - `pkgs/CLAUDE.md` — our own and forked AUR packages, built by `pkgs` in a
-  clean chroot into the local `[dotfiles]` repo; `/pkgs-sync` keeps forks
-  in step with the AUR.
+  clean chroot into the local `[dotfiles]` repo; `/pkgs-fork` forks and
+  changes a package, `/pkgs-sync` keeps forks in step with the AUR.
 
 ## Deployment model — the repo *is* the live config
 
