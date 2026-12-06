@@ -38,6 +38,7 @@ linux-firmware
 lm_sensors
 man-db
 man-pages
+minisign
 nautilus
 neovim
 openssh
