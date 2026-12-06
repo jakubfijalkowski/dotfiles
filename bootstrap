@@ -24,12 +24,17 @@ function link() {
   orig_file="$dotfiles_dir/$from"
   dest_file="$to"
 
-  # Backup if destination exists
+  if [[ "$(readlink "$dest_file")" == "$orig_file" ]]; then
+    return
+  fi
+
+  # Backup if destination exists; -T so an earlier backup that is a link to a
+  # directory gets replaced instead of receiving this one.
   if [[ -e "$dest_file" || -L "$dest_file" ]]; then
     backup_dir="$HOME/.dotfiles.bak"
     backup_path="$backup_dir$dest_file"
     mkdir -p "$(dirname "$backup_path")"
-    mv "$dest_file" "$backup_path"
+    mv -T "$dest_file" "$backup_path"
     echo "Backed up $dest_file to $backup_path"
   fi
 
@@ -44,6 +49,10 @@ function copy() {
   to="$2"
   if [[ -z "$to" ]]; then
     to="/$1"
+  fi
+
+  if cmp -s "$from" "$to"; then
+    return
   fi
 
   # Backup if destination exists
@@ -61,9 +70,15 @@ function copy() {
   echo "$to <= $from"
 }
 
+# service <user|system> <unit> [optional]: an optional unit is skipped when
+# it isn't installed.
 function service() {
   target="$1"
   name="$2"
+  if [[ "$3" == "optional" && -z "$(systemctl --$target list-unit-files --no-legend "$name")" ]]; then
+    echo "Skipping $target unit $name: not installed"
+    return
+  fi
   if [[ "$target" == "user" ]]; then
     echo "Enabling user service $name"
     systemctl --user enable --now $name
@@ -98,8 +113,8 @@ function configure_user() {
 
   # Application configurations
   link "config/bat/bat.conf"
-  link "config/bat/themes/gruvbox.tmTheme"
   link "config/fontconfig/fonts.conf"
+  link "config/wireplumber"
 
   # Neovim
   link "config/nvim"
@@ -116,8 +131,7 @@ function configure_user() {
   link "config/quickshell"
 
   link "config/walker/config.toml"
-  link "config/walker/themes/custom/style.css"
-  link "config/walker/themes/custom/colors.css"
+  link "config/walker/themes"
 
   link "config/satty/config.toml"
 
@@ -128,17 +142,19 @@ function configure_user() {
   # Systemd user services
   link "config/systemd/user/ssh-add-keys.service"
 
-  # VS Code configuration
-  link "config/Code/User/settings.json"
-  link "config/Code/User/locale.json"
-  link "config/Code/User/keybindings.json"
-  link "config/Code/User/snippets"
+  # VS Code configuration, where it is installed
+  if (( $+commands[code] )); then
+    link "config/Code/User/settings.json"
+    link "config/Code/User/locale.json"
+    link "config/Code/User/keybindings.json"
+    link "config/Code/User/snippets"
+  fi
 
   # Scripts - link individually to ~/.local/bin
-  link "$dotfiles_dir/scripts/check-updates" "$HOME/.local/bin/check-updates"
+  link "scripts/check-updates" "$HOME/.local/bin/check-updates"
   link "scripts/pkgs" "$HOME/.local/bin/pkgs"
-  link "$dotfiles_dir/scripts/unblock-docker-bridge" "$HOME/.local/bin/unblock-docker-bridge"
-  link "$dotfiles_dir/scripts/yubikey-touch-requester" "$HOME/.local/bin/yubikey-touch-requester"
+  link "scripts/unblock-docker-bridge" "$HOME/.local/bin/unblock-docker-bridge"
+  link "scripts/yubikey-touch-requester" "$HOME/.local/bin/yubikey-touch-requester"
 
   section "Importing GPG key"
   chmod 0700 ~/.gnupg
@@ -146,11 +162,11 @@ function configure_user() {
 
   section "User services"
   systemctl --user daemon-reload
-  service "user" "gnome-keyring-daemon.service"
+  service "user" "gnome-keyring-daemon.socket"
   service "user" "hypridle.service"
   service "user" "ssh-add-keys.service"
-  service "user" "ssh-agent.service"
-  service "user" "yubikey-touch-detector.service"
+  service "user" "ssh-agent.socket"
+  service "user" "yubikey-touch-detector.socket"
 
   elephant service enable
 }
@@ -158,12 +174,19 @@ function configure_user() {
 function configure_root() {
   section "Configuring system files"
 
-  # Network configuration
-  copy "etc/iwd/main.conf"
+  # Network configuration; Wi-Fi only where iwd is installed
   copy "etc/systemd/resolved.conf"
-  copy "etc/systemd/network/19-home.network"
-  copy "etc/systemd/network/20-wireless.network"
   copy "etc/systemd/network/89-ethernet.network"
+  if pacman -Qq iwd >/dev/null 2>&1; then
+    copy "etc/iwd/main.conf"
+    copy "etc/systemd/network/19-home.network"
+    copy "etc/systemd/network/20-wireless.network"
+  fi
+
+  if [[ ! -e /etc/pacman.d/chaotic-mirrorlist ]]; then
+    echo "pacman.conf uses chaotic-aur: install chaotic-keyring and chaotic-mirrorlist first"
+    exit 1
+  fi
 
   # Package manager. pacman.conf lists our local repo (see pkgs/CLAUDE.md),
   # so its database must exist first or every sync fails on it.
@@ -187,7 +210,7 @@ function configure_root() {
 
   section "System services"
   systemctl daemon-reload
-  service "system" "iwd.service"
+  service "system" "iwd.service" optional
   service "system" "pcscd.socket"
   service "system" "ufw.service"
 
@@ -196,16 +219,23 @@ function configure_root() {
   service "system" "systemd-networkd.service"
   service "system" "systemd-resolved.service"
 
+  # Only on first setup: a reset would drop rules added since, like the
+  # Docker bridges unblock-docker-bridge opens.
   section "Firewall"
-  ufw --force reset >/dev/null
-  ufw default allow outgoing
-  ufw default deny incoming
-  ufw enable
-  find /etc/ufw -type f -name '*.rules.*' -delete
+  if [[ "$(ufw status)" == *"Status: active"* ]]; then
+    echo "ufw is already active, leaving its rules alone"
+  else
+    ufw --force reset >/dev/null
+    ufw default allow outgoing
+    ufw default deny incoming
+    ufw enable
+    find /etc/ufw -type f -name '*.rules.*' -delete
+  fi
 
   section "udev rules"
-  copy "etc/udev/rules.d/20-backlight.rules"
-  copy "etc/udev/rules.d/30-security-key.rules"
+  if [[ -e /sys/class/backlight/intel_backlight ]]; then
+    copy "etc/udev/rules.d/20-backlight.rules"
+  fi
   udevadm control --reload
   udevadm trigger
 }

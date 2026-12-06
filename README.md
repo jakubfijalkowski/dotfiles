@@ -26,9 +26,16 @@ Notable software used by this config:
 | [`config/`](config) | `~/.config/` | hypr, quickshell, nvim, ghostty, walker, wpaperd, satty, bat, fontconfig, uwsm, Code |
 | [`zsh/`](zsh), [`zshrc`](zshrc) | `~/.zsh/`, `~/.zshrc` | shell config; `~/.local/zshrc` holds per-machine overrides (untracked) |
 | [`scripts/`](scripts) | `~/.local/bin/` | helpers referenced by the bar and keybinds |
-| [`etc/`](etc) | `/etc/` | system files (pacman, systemd-networkd, sddm, pam, udev, iwd) |
+| [`etc/`](etc) | `/etc/` | system files (pacman, aurutils, systemd-networkd, sddm, pam, udev, iwd) |
+| [`pkgs/`](pkgs) | `/srv/pkgs` | own and forked AUR packages, built by `pkgs` into a local `[dotfiles]` repo |
 | [`packages/`](packages) | - | pacman/AUR manifests (`base`, `aur`, `amd`) - mostly unmaintained |
 
 The user config is **symlinked** into this repo, so editing a file here edits
 the running config directly - most stacks pick the change up on save. The
 `etc/` files are copies and have to be put in place again after a change.
+
+## Setup
+
+Install the packages (with chaotic-aur set up first), then run `./bootstrap`
+as your user. It links the config, then asks for sudo to copy `etc/`, create
+the local package repo and enable services. Re-running it is safe.
