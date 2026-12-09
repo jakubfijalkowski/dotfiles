@@ -45,7 +45,7 @@
   required = true
 
 [delta]
-  syntax-theme = gruvbox
+  syntax-theme = gruvbox-dark
   features = side-by-side line-numbers decorations
   whitespace-error-style = 22 reverse
 
