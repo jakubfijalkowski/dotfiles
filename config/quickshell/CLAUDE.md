@@ -139,6 +139,7 @@ picks up the fix on the next save. The autostart process runs as
   `qs ipc call bluetooth toggle`, `qs ipc call updates toggle`,
   `qs ipc call audio toggle`, `qs ipc call mpris toggle`,
   `qs ipc call calendar toggle`, `qs ipc call power toggle`,
+  `qs ipc call brain toggle` (the Claude-in-`~/MyBrain` launcher),
   `qs ipc call yubikey toggle` (only while a touch request is showing),
   `qs ipc call units toggle` (only while a unit has failed),
   `qs ipc call pkgs toggle` (only while a package in `~/.dotfiles/pkgs`

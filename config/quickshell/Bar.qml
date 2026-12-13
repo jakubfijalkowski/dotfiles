@@ -43,6 +43,7 @@ PanelWindow {
         Updates {}
         Pkgs {}
         FailedUnits {}
+        Brain {}
         ClaudeUsage {}
         BluetoothModule {}
         Volume {}
