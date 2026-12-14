@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""Print Codex's plan usage limits as one JSON record for the bar.
+
+Asks a private `codex app-server` over JSON-RPC (account/rateLimits/read),
+as Omarchy's agents panel does: Codex reads its own login and renews it
+under its own lock, so this never touches the tokens.
+
+Record: claude-usage's, plus a note (free limit resets on hand):
+  {plan, status, detail, note, stale, fetchedAt, retrySoon,
+   limits: [{key, label, percent, resetsAt}]}
+  status: "" | "expired" | "signed-out" | "unavailable"
+  percent is 0-100; resetsAt is ISO 8601 or "".
+"""
+
+import argparse
+import base64
+import json
+import math
+import os
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from datetime import datetime, timezone
+from pathlib import Path
+
+# Each probe starts an app-server, which syncs Codex's plugin list on the way
+# up, so an answer this young stands in for one unless --force.
+REUSE_SECONDS = 60
+RPC_TIMEOUT = 8
+# What a dead app-server's stderr says when it never reached OpenAI at all.
+TRANSPORT_ERRORS = ("error sending request", "dns error", "failed to lookup address",
+                    "connection refused", "connection reset", "network is unreachable", "timed out")
+# As Codex's /status names them; "team" is what Codex sells as Business.
+PLAN_NAMES = {
+  "free": "Free", "go": "Go", "plus": "Plus", "pro": "Pro 200", "prolite": "Pro 100",
+  "promax": "Pro 500", "team": "Business", "self_serve_business_usage_based": "Business",
+  "self_serve_business_prolite": "Business Premium", "business": "Enterprise",
+  "enterprise": "Enterprise", "enterprise_cbp_usage_based": "Enterprise", "ent26": "Enterprise",
+  "enterprise_cbp_automation": "Enterprise (Automation)", "edu": "Edu", "edu_plus": "Edu Plus",
+  "edu_pro": "Edu Pro",
+}
+
+CODEX_HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "codex-usage" / "limits.json"
+
+
+def read_json(path):
+  try:
+    with open(path) as f:
+      data = json.load(f)
+    return data if isinstance(data, dict) else {}
+  except (OSError, ValueError):
+    return {}
+
+
+def now_ms():
+  return int(time.time() * 1000)
+
+
+def is_number(value):
+  return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def number(value):
+  return value if is_number(value) else 0
+
+
+def parse_time(value):
+  if not isinstance(value, str) or not value:
+    return None
+  try:
+    return datetime.fromisoformat(value).timestamp()
+  except ValueError:
+    return None
+
+
+def iso(epoch):
+  return datetime.fromtimestamp(epoch, timezone.utc).isoformat() if epoch > 0 else ""
+
+
+def jwt_claims(token):
+  try:
+    payload = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+  except (AttributeError, IndexError, ValueError):
+    return {}
+
+
+# Returns (kind, identity). Keyring and auto stores keep the login outside
+# auth.json, so only Codex can say who it is; their numbers go uncached.
+def login():
+  if os.environ.get("CODEX_ACCESS_TOKEN"):
+    return "elsewhere", ""
+  try:
+    with open(CODEX_HOME / "config.toml", "rb") as f:
+      config = tomllib.load(f)
+  except FileNotFoundError:
+    config = {}
+  except (OSError, ValueError):
+    return "elsewhere", ""
+  if str(config.get("cli_auth_credentials_store") or "file") != "file":
+    return "elsewhere", ""
+  auth = read_json(CODEX_HOME / "auth.json")
+  if not auth:
+    return "", ""
+  # Codex goes by auth_mode, else by any API key, as older logins kept both.
+  mode = auth.get("auth_mode")
+  if mode == "apikey" or (mode is None and auth.get("OPENAI_API_KEY")):
+    return "apikey", ""
+  # account_id is the workspace, whose members each have their own limits.
+  tokens = auth.get("tokens") or {}
+  claims = jwt_claims(tokens.get("id_token")).get("https://api.openai.com/auth") or {}
+  user = claims.get("chatgpt_user_id") or claims.get("user_id") or ""
+  workspace = tokens.get("account_id") or ""
+  return "chatgpt", f"{workspace}/{user}" if workspace and user else ""
+
+
+class AppServer:
+  def __init__(self, codex):
+    # A file, not a pipe: an unread pipe can fill and stall a chatty server.
+    self.stderr = tempfile.TemporaryFile("w+", errors="replace")
+    self.proc = subprocess.Popen([codex, "-s", "read-only", "-a", "on-request", "app-server"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr)
+    self.pending = b""
+
+  def send(self, message):
+    self.proc.stdin.write((json.dumps(message) + "\n").encode())
+    self.proc.stdin.flush()
+
+  # Raw reads, split here: a notification can share a write with the reply,
+  # and a buffered readline would hide the rest from select().
+  def request(self, request_id, method, params=None):
+    self.send({"id": request_id, "method": method, "params": params or {}})
+    fd = self.proc.stdout.fileno()
+    deadline = time.monotonic() + RPC_TIMEOUT
+    while True:
+      while b"\n" in self.pending:
+        line, self.pending = self.pending.split(b"\n", 1)
+        try:
+          message = json.loads(line)
+        except ValueError:
+          continue
+        if isinstance(message, dict) and message.get("id") == request_id:
+          return message
+      remaining = deadline - time.monotonic()
+      if remaining <= 0:
+        raise TimeoutError(f"Codex's app-server didn't answer {method}.")
+      if select.select([fd], [], [], remaining)[0]:
+        chunk = os.read(fd, 65536)
+        if not chunk:
+          raise EOFError
+        self.pending += chunk
+
+  # The fatal error comes last, after whatever it logged on the way up.
+  def last_words(self):
+    try:
+      self.proc.wait(timeout=1)
+      self.stderr.seek(0)
+      text = re.sub(r"\x1b\[[0-9;]*m", "", self.stderr.read())
+    except (subprocess.TimeoutExpired, OSError):
+      return ""
+    return " ".join(line.strip() for line in text.splitlines() if line.strip())[-275:]
+
+  def close(self):
+    try:
+      self.proc.terminate()
+      self.proc.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+      self.proc.kill()
+    self.stderr.close()
+
+
+def probe(codex):
+  server = AppServer(codex)
+  try:
+    server.request(1, "initialize", {"clientInfo": {"name": "codex-usage", "version": "1"}})
+    server.send({"method": "initialized", "params": {}})
+    answer = server.request(2, "account/rateLimits/read")
+  except TimeoutError as error:
+    # Up but silent is a network that isn't there yet, as right after login.
+    return {"error": str(error), "transport": True}
+  except (OSError, EOFError):
+    said = server.last_words()
+    if not said:
+      return {"error": "", "auth": True}
+    return {"error": "Codex's app-server exited: " + said,
+            "transport": any(e in said.lower() for e in TRANSPORT_ERRORS)}
+  finally:
+    server.close()
+  error = answer.get("error")
+  if isinstance(error, dict):
+    message = str(error.get("message") or "")
+    return {"error": message, "auth": "auth" in message.lower()}
+  return {"result": answer.get("result") if isinstance(answer.get("result"), dict) else {}}
+
+
+# New app-servers list every metered bucket; rateLimits is only the one-bucket
+# view kept for old clients, so the two are never both counted.
+def buckets(result):
+  by_id = result.get("rateLimitsByLimitId")
+  if isinstance(by_id, dict):
+    entries = [(str(k), v) for k, v in by_id.items() if isinstance(v, dict)]
+    if entries:
+      return sorted(entries, key=lambda entry: entry[0] != "codex")
+  legacy = result.get("rateLimits")
+  return [("codex", legacy)] if isinstance(legacy, dict) else []
+
+
+def span(minutes):
+  if minutes >= 28 * 24 * 60:
+    return "monthly", "Monthly"
+  if minutes >= 24 * 60:
+    return "weekly", "Weekly"
+  return ("session", "Session") if minutes > 0 else ("limit", "Limit")
+
+
+# The general bucket's windows are the plan's own; any other bucket is a
+# model's allowance, titled as claude-usage titles its scoped ones.
+def parse_limits(entries):
+  out = []
+  for limit_id, bucket in entries:
+    general = limit_id == "codex" or (len(entries) == 1 and not bucket.get("limitName"))
+    name = str(bucket.get("limitName") or limit_id).strip()
+    for window in (bucket.get("primary"), bucket.get("secondary")):
+      if not isinstance(window, dict) or not is_number(window.get("usedPercent")):
+        continue
+      key, label = span(number(window.get("windowDurationMins")))
+      if not general:
+        key, label = "scoped", f"{name} ({label.lower()})"
+      out.append({"key": key, "label": label, "percent": max(0, min(100, window["usedPercent"])),
+                  "resetsAt": iso(number(window.get("resetsAt")))})
+  return out
+
+
+# A Business seat can carry a spend cap, with or without rate windows. It is
+# the account's, so read once: the general bucket's first. remainingPercent is
+# whole percents only, so it stands in just for a cap of zero.
+def spend_limit(entries, result):
+  legacy = result.get("rateLimits") if isinstance(result.get("rateLimits"), dict) else {}
+  for bucket in [bucket for _, bucket in entries] + [legacy]:
+    cap = bucket.get("individualLimit")
+    if not isinstance(cap, dict):
+      continue
+    if number(cap.get("limit")) > 0 and is_number(cap.get("used")):
+      share = 100 * cap["used"] / cap["limit"]
+    elif is_number(cap.get("remainingPercent")):
+      share = 100 - cap["remainingPercent"]
+    else:
+      return None
+    return {"key": "spend", "label": "Spend limit", "percent": max(0, min(100, share)),
+            "resetsAt": iso(number(cap.get("resetsAt")))}
+  return None
+
+
+# OpenAI hands out free full resets that lapse after a month: worth knowing
+# about before a limit bites.
+def reset_credits(result):
+  granted = (result.get("rateLimitResetCredits") or {}).get("credits")
+  if not isinstance(granted, list):
+    return []
+  return [number(c.get("expiresAt")) for c in granted
+          if isinstance(c, dict) and c.get("status") == "available"]
+
+
+def credits_note(expiries):
+  now = time.time()
+  live = [e for e in expiries if not e or e > now]
+  if not live:
+    return ""
+  first = min((e for e in live if e), default=0)
+  # English day names, as the drawer's reset times.
+  lapse = datetime.fromtimestamp(first).strftime("%A, %d.%m.%Y") if first else ""
+  if len(live) == 1:
+    return "1 free limit reset on hand" + (f", until {lapse}." if lapse else ".")
+  return f"{len(live)} free limit resets on hand" + (f"; the first lapses {lapse}." if lapse else ".")
+
+
+def plan_name(entries, result):
+  legacy = result.get("rateLimits") if isinstance(result.get("rateLimits"), dict) else {}
+  plan = next((b.get("planType") for _, b in entries if b.get("planType")), "") or legacy.get("planType") or ""
+  return PLAN_NAMES.get(plan, str(plan).replace("_", " ").capitalize())
+
+
+# A window whose reset has passed is an untouched allowance, not an unknown one.
+def settle(limits):
+  now = time.time()
+  out = []
+  for w in limits:
+    reset = parse_time(w.get("resetsAt"))
+    out.append({**w, "percent": 0, "resetsAt": ""} if reset is not None and reset <= now else w)
+  return out
+
+
+def save_cache(cache):
+  CACHE.parent.mkdir(parents=True, exist_ok=True)
+  tmp = CACHE.with_suffix(".tmp")
+  fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+  with os.fdopen(fd, "w") as f:
+    json.dump(cache, f)
+  os.replace(tmp, CACHE)
+
+
+def collect(force):
+  record = {"plan": "", "status": "", "detail": "", "note": "", "stale": False,
+            "fetchedAt": 0, "retrySoon": False, "limits": []}
+  codex = shutil.which("codex")
+  kind, identity = login()
+  if not codex or kind in ("", "apikey"):
+    record["status"] = "signed-out"
+    record["detail"] = ("Codex isn't installed." if not codex
+                        else "Not signed in to Codex. Run `codex login`." if not kind
+                        else "Codex is signed in with an API key, which has no plan limits.")
+    return record
+
+  # Another sign-in never shows this one's numbers.
+  cache = read_json(CACHE) if identity else {}
+  if cache.get("account") != identity:
+    cache = {}
+  fetched = number(cache.get("fetchedAt"))
+  age = (now_ms() - fetched) / 1000 if fetched else None
+  record.update(plan=cache.get("plan") or "", fetchedAt=fetched,
+                limits=settle(cache.get("limits") or []), note=credits_note(cache.get("credits") or []))
+  if age is not None and 0 <= age < REUSE_SECONDS and not force:
+    return record
+
+  def keep(detail):
+    record["stale"] = bool(record["limits"])
+    record["detail"] = detail
+    if not record["limits"]:
+      record["status"] = "unavailable"
+
+  answer = probe(codex)
+  if "result" in answer:
+    result = answer["result"]
+    entries = buckets(result)
+    if not entries:
+      keep("Codex's app-server answered without its rate limits.")
+      return record
+    limits = parse_limits(entries)
+    spend = spend_limit(entries, result)
+    if spend:
+      limits.append(spend)
+    cache = {"account": identity, "fetchedAt": now_ms(), "plan": plan_name(entries, result),
+             "limits": limits, "credits": reset_credits(result)}
+    if identity:
+      save_cache(cache)
+    record.update(plan=cache["plan"], fetchedAt=cache["fetchedAt"], limits=settle(limits),
+                  note=credits_note(cache["credits"]),
+                  detail="" if limits else "This plan has no usage limits.")
+    return record
+
+  if answer.get("auth"):
+    keep("Codex couldn't use its sign-in. Run `codex login`.")
+    record["status"] = "expired"
+  elif answer.get("transport"):
+    record["retrySoon"] = True
+    keep("Couldn't reach OpenAI. Retrying shortly.")
+  else:
+    keep(answer["error"] or "Codex's app-server failed.")
+  return record
+
+
+def main():
+  parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+  parser.add_argument("--force", action="store_true", help="probe even if a fresh answer is cached")
+  args = parser.parse_args()
+  try:
+    record = collect(args.force)
+  except Exception as error:  # the bar reads stdout only; never leave it empty
+    print(f"codex-usage: {error!r}", file=sys.stderr)
+    record = {"plan": "", "status": "unavailable", "detail": "codex-usage failed; see its stderr.",
+              "note": "", "stale": False, "fetchedAt": 0, "retrySoon": False, "limits": []}
+  print(json.dumps(record))
+
+
+if __name__ == "__main__":
+  main()

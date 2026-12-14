@@ -1,21 +1,21 @@
-import Quickshell
 import QtQuick
 import qs
 import qs.components
 
-// Claude usage drawer: a card per limit window (meter + reset time), the
-// collector's status line, and refresh / usage-page actions.
+// One agent in the usage drawer: its header (plan, age, usage-page link), a
+// card per limit window (meter + reset time), and the collector's notes.
 Column {
     id: root
 
-    // The ClaudeUsage pill: its record, settled limits and helpers.
+    // A UsageCollector.
+    required property var agent
+    // The AgentUsage pill, for its shared helpers.
     required property var usage
 
-    signal refreshRequested()
-    signal closeRequested()
+    signal openRequested()
 
-    readonly property int listWidth: 320
-    readonly property var record: usage.record
+    readonly property var record: agent.record
+    readonly property color tint: usage.agentAccent(agent)
 
     function updatedText(fetchedAt: real, now: date): string {
         if (!fetchedAt) return "never measured";
@@ -28,28 +28,40 @@ Column {
     spacing: 6
 
     DrawerHeader {
-        width: root.listWidth
-        glyph: "\u{F167A}"   // robot-outline
-        tint: root.usage.accent
-        title: "Claude"
-        subtitle: !root.record ? "Checking…"
-            : [root.record.plan, root.updatedText(root.record.fetchedAt, Time.now)].filter(s => s).join(" · ")
+        width: parent.width
+        glyph: root.agent.mark
+        glyphFamily: Theme.iconFontFamily
+        tint: root.tint
+        title: root.agent.name
+        subtitle: [root.record.plan, root.updatedText(root.record.fetchedAt, Time.now)].filter(s => s).join(" · ")
 
-        Spinner {
-            visible: root.usage.loading
-            color: root.usage.accent
+        Row {
+            spacing: 8
+
+            Spinner {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.agent.loading
+                color: root.tint
+            }
+
+            ActionButton {
+                width: height
+                tint: root.tint
+                glyph: "\u{F03CC}"   // open-in-new
+                onActivated: root.openRequested()
+            }
         }
     }
 
     Repeater {
-        model: root.usage.limits
+        model: root.agent.limits
 
         Card {
             id: limitCard
             required property var modelData
-            readonly property color tint: root.usage.dimmed ? Theme.overlay1 : root.usage.levelColor(modelData.percent)
+            readonly property color tint: root.agent.dimmed ? Theme.overlay1 : root.usage.levelColor(modelData.percent)
 
-            width: root.listWidth
+            width: root.width
             padding: 10
 
             Column {
@@ -123,37 +135,24 @@ Column {
 
     Text {
         visible: text !== ""
-        width: root.listWidth
+        width: root.width
         wrapMode: Text.WordWrap
         font.family: Theme.fontFamily
         font.pixelSize: Theme.popupCaptionSize
-        color: root.usage.status === "" ? Theme.overlay1
-            : root.usage.status === "paused" ? Theme.yellow : Theme.red
+        color: Theme.subtext0
         textFormat: Text.PlainText
-        text: root.record ? root.record.detail : ""
+        text: root.record.note || ""
     }
 
-    Row {
-        width: root.listWidth
-        spacing: 6
-
-        ActionButton {
-            width: (root.listWidth - parent.spacing) / 2
-            label: "Refresh"
-            tint: root.usage.accent
-            glyph: "\u{F0450}"   // refresh
-            onActivated: root.refreshRequested()
-        }
-
-        ActionButton {
-            width: (root.listWidth - parent.spacing) / 2
-            label: "Usage page"
-            tint: root.usage.accent
-            glyph: "\u{F03CC}"   // open-in-new
-            onActivated: {
-                Apps.launch(["xdg-open", "https://claude.ai/settings/usage"]);
-                root.closeRequested();
-            }
-        }
+    Text {
+        visible: text !== ""
+        width: root.width
+        wrapMode: Text.WordWrap
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.popupCaptionSize
+        color: root.agent.status === "" ? Theme.overlay1
+            : root.agent.status === "paused" ? Theme.yellow : Theme.red
+        textFormat: Text.PlainText
+        text: root.record.detail
     }
 }

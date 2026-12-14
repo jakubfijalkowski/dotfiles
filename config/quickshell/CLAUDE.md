@@ -120,17 +120,28 @@ picks up the fix on the next save. The autostart process runs as
   the calendar drawer (wheel over the pill or the calendar shifts months,
   middle click resets to the current month), locale-aware date via `LC_TIME`,
   and the custom scripts in `~/.local/bin` (`check-updates`, `claude-usage`,
-  `pkgs`, `yubikey-touch-requester`). The YubiKey pill reads
+  `codex-usage`, `pkgs`, `yubikey-touch-requester`). The YubiKey pill reads
   `yubikey-touch-detector`'s socket directly; the script only names who
   asked for the touch and snapshots their process chains for the drawer.
-- **The Claude usage pill only ever reads Claude Code's login.**
-  `claude-usage` asks the undocumented `api/oauth/usage` endpoint (what
-  Claude Code's `/usage` reads) with the token in `~/.claude/.credentials.json`,
-  and never refreshes it: that would rotate the refresh token out from under
-  Claude Code (Omarchy's agents panel holds the same rule). A lapsed token
-  shows as `paused` until Claude Code renews it. The endpoint 429s readily, so
-  keep polls ≥ 5 min; the script caches in `~/.cache/claude-usage/` and
-  honours `Retry-After`.
+- **The agent usage pill (`AgentUsage`) is Omarchy's agents panel in
+  small**: one robot glyph for every coding agent, a `UsageCollector` per
+  agent running its `~/.local/bin/<agent>-usage` script, which prints one
+  JSON record (the shape is in `claude-usage`'s docstring). Adding an agent
+  means a script printing that record, plus a `UsageCollector` in the pill.
+  No collector ever renews a login itself:
+  - `claude-usage` asks the undocumented `api/oauth/usage` endpoint (what
+    Claude Code's `/usage` reads) with the token in
+    `~/.claude/.credentials.json`, and never refreshes it: that would rotate
+    the refresh token out from under Claude Code. A lapsed token shows as
+    `paused` until Claude Code renews it. The endpoint 429s readily, so keep
+    polls ≥ 5 min; the script caches in `~/.cache/claude-usage/` and honours
+    `Retry-After`.
+  - `codex-usage` starts a private `codex -s read-only -a on-request
+    app-server` and asks it `account/rateLimits/read` over JSON-RPC (stdio),
+    so Codex reads and renews its own login. `codex app-server proxy` to the
+    running daemon doesn't answer plain JSON lines, so don't swap to it. Each
+    start syncs Codex's plugin list; the script reuses an answer under 60 s
+    old (cache in `~/.cache/codex-usage/`).
 
 ## Managing
 
@@ -143,12 +154,12 @@ picks up the fix on the next save. The autostart process runs as
   `qs ipc call yubikey toggle` (only while a touch request is showing),
   `qs ipc call units toggle` (only while a unit has failed),
   `qs ipc call pkgs toggle` (only while a package in `~/.dotfiles/pkgs`
-  needs a hand), `qs ipc call claude toggle` (only while signed in to
-  Claude Code),
+  needs a hand), `qs ipc call agents toggle` (the agent usage drawer;
+  only while Claude Code or Codex is signed in),
   `qs ipc call tray menu <index>` (the nth tray icon's menu drawer) — plus
   `qs ipc call bluetooth connect <name>|disconnect <name>`,
   `qs ipc call mpris playpause|next|previous`, `qs ipc call units refresh`,
-  `qs ipc call claude refresh` (forces a usage check),
+  `qs ipc call agents refresh` (forces every agent's usage check),
   `qs ipc call pkgs refresh` (the `pkgs` script calls it after a build or
   drop) and `qs ipc call updates refresh` (wired to a pacman hook,
   `etc/pacman.d/hooks/99-refresh_updates.hook`, for instant update-count

@@ -44,7 +44,7 @@ PanelWindow {
         Pkgs {}
         FailedUnits {}
         Brain {}
-        ClaudeUsage {}
+        AgentUsage {}
         BluetoothModule {}
         Volume {}
         ClockDate {}

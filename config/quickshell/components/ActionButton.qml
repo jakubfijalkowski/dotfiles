@@ -33,6 +33,7 @@ Rectangle {
         }
         Text {
             anchors.verticalCenter: parent.verticalCenter
+            visible: text !== ""
             font.family: Theme.fontFamily
             font.pixelSize: Theme.popupBodySize
             color: root.tint
