@@ -3,7 +3,7 @@
 
 Usage: yubikey-touch-requester KIND...   (u2f, hmac, gpg: as reported by
 yubikey-touch-detector). Prints one JSON line: {"text": short label,
-"chains": [[{pid, name, args}, ...parents up to init], ...]}, one chain per
+"chains": [[{pid, name, args, cwd}, ...parents up to init], ...]}, one chain per
 requester; both are empty when nobody is found.
 """
 
@@ -19,6 +19,7 @@ AUTH_FRONTENDS = {"sudo", "su", "doas", "pkexec"}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash"}
 SSH_OPTS_WITH_ARG = set("BbcDEeFIiJLlmOoPpQRSWw")
 UID = os.getuid()
+HOME = os.path.expanduser("~")
 
 
 def read(path):
@@ -180,9 +181,20 @@ def requesters(kinds):
     return list(dict.fromkeys(pid for pid in found if comm(pid) not in ("", DETECTOR)))
 
 
+def cwd(pid):
+    # Empty for other users' processes (setuid sudo): their cwd link is unreadable
+    path = link(f"/proc/{pid}/cwd")
+    if path == HOME or path.startswith(HOME + "/"):
+        return "~" + path[len(HOME):]
+    return path
+
+
 def chain(pid):
     # Command lines are capped: browsers' run to kilobytes of flags
-    return [{"pid": p, "name": name(p), "args": " ".join(argv(p))[:400]} for p in ancestry(pid, 64)]
+    return [
+        {"pid": p, "name": name(p), "args": " ".join(argv(p))[:400], "cwd": cwd(p)}
+        for p in ancestry(pid, 64)
+    ]
 
 
 if __name__ == "__main__":

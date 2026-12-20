@@ -125,6 +125,31 @@ Column {
                                 elide: Text.ElideRight
                                 text: step.modelData.args
                             }
+
+                            Row {
+                                visible: (step.modelData.cwd ?? "") !== ""
+                                width: parent.width
+                                spacing: 4
+
+                                Text {
+                                    id: cwdGlyph
+                                    anchors.baseline: cwdText.baseline
+                                    font.family: Theme.mdiFontFamily
+                                    font.pixelSize: Theme.popupCaptionSize
+                                    color: Theme.overlay1
+                                    text: "\u{F0256}"   // folder-outline
+                                }
+                                Text {
+                                    id: cwdText
+                                    width: parent.width - cwdGlyph.width - parent.spacing
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.popupCaptionSize
+                                    color: Theme.overlay1
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideMiddle
+                                    text: step.modelData.cwd ?? ""
+                                }
+                            }
                         }
                     }
                 }
