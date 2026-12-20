@@ -5,6 +5,10 @@
 local cursorTheme = "Bibata-Modern-Ice"
 local cursorSize = "24"
 
+-- HiDPI comes from the compositor alone, as on the desktop (conf/monitors.lua);
+-- Qt then follows it, so the greeter needs no QT_*SCALE*/QT_FONT_DPI on top.
+hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1.5 })
+
 hl.env("HYPRCURSOR_THEME", cursorTheme)
 hl.env("HYPRCURSOR_SIZE", cursorSize)
 
