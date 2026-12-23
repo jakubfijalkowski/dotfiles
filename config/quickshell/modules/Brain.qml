@@ -23,9 +23,13 @@ BarPill {
     property string syncError: ""
     readonly property bool syncing: syncProcess.running
 
-    function run(command: var) {
-        Apps.launch(["xdg-terminal-exec", "--dir=" + dir, "--", ...command]);
+    function start(command: var) {
+        Apps.launch(command);
         drawer.open = false;
+    }
+
+    function run(command: var) {
+        start(["xdg-terminal-exec", "--dir=" + dir, "--", ...command]);
     }
 
     function launch(mode: var) {
@@ -34,6 +38,11 @@ BarPill {
 
     function openTask(name: string) {
         run(["uv", "run", "brain", "work", "open", name]);
+    }
+
+    // A window already on the folder would only be marked urgent, not raised.
+    function browseTask(name: string) {
+        start(["nautilus", "--new-window", dir + "/work/" + name]);
     }
 
     function refreshTasks() {

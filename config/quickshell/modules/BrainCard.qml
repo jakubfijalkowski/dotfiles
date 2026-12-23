@@ -2,7 +2,8 @@ import QtQuick
 import qs
 import qs.components
 
-// One launchable session in the Brain drawer: badge, label, optional detail.
+// One row in the Brain drawer: badge, label, optional detail. Clicking it
+// launches it, unless it's given buttons as children: then only those act.
 // Card insets its children, so the click area lives beside it.
 Item {
     id: root
@@ -12,6 +13,8 @@ Item {
     required property string label
     property string detail: ""
     property bool detailItalic: false
+    default property alias actions: actionRow.data
+    readonly property bool clickable: actionRow.children.length === 0
     readonly property bool hovered: cardMouse.containsMouse
     signal activated()
 
@@ -55,7 +58,7 @@ Item {
                 id: info
                 anchors.left: badge.right
                 anchors.leftMargin: 10
-                anchors.right: chevron.left
+                anchors.right: root.clickable ? chevron.left : actionRow.left
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 2
@@ -84,8 +87,16 @@ Item {
                 }
             }
 
+            Row {
+                id: actionRow
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+            }
+
             Text {
                 id: chevron
+                visible: root.clickable
                 anchors.right: parent.right
                 anchors.rightMargin: root.hovered ? 0 : 4
                 anchors.verticalCenter: parent.verticalCenter
@@ -109,6 +120,7 @@ Item {
 
     MouseArea {
         id: cardMouse
+        visible: root.clickable
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor

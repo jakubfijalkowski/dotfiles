@@ -39,7 +39,8 @@ picks up the fix on the next save. The autostart process runs as
   `drawerShapes.js`), `BarTooltip`, `NotificationToast`, `Card`,
   `DrawerHeader` (badge + title + status line), `ExpandHeader` (chevron row
   toggling an `ExpandArea`), `SectionLabel` (small-caps group caption),
-  `ActionButton` (tinted footer button), `IconButton` (borderless glyph button),
+  `ActionButton` (tinted footer button), `IconButton` (glyph button, borderless
+  unless `outlined`),
   `RefreshButton` (header refresh that turns into a spinner while busy),
   `StyledSlider` (the shared slider look), `ExpandArea`, `Spinner`
 - `modules/` — one file per bar module (workspaces, clock, volume, …)

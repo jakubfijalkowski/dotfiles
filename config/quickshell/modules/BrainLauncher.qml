@@ -2,13 +2,15 @@ import QtQuick
 import qs
 import qs.components
 
-// Brain drawer: a card per mode, showing the prompt it opens with, then one
-// per active work task; a click starts that session in a terminal. The header
-// button syncs the vaults in place.
+// Brain drawer: a card per mode, showing the prompt it opens with; a click
+// starts that session in a terminal. Then one per active work task, with
+// buttons for its session and its folder. The header button syncs the vaults
+// in place.
 Column {
     id: root
 
-    // The Brain pill: its modes and tasks, launch(), openTask() and sync().
+    // The Brain pill: its modes and tasks, launch(), openTask(), browseTask()
+    // and sync().
     required property var brain
 
     readonly property int listWidth: 340
@@ -73,7 +75,18 @@ Column {
             accent: root.accent
             glyph: "\u{F0814}"   // briefcase-outline
             label: modelData
-            onActivated: root.brain.openTask(modelData)
+
+            IconButton {
+                glyph: "\u{F0DCF}"   // folder-open-outline
+                outlined: true
+                onActivated: root.brain.browseTask(modelData)
+            }
+            IconButton {
+                glyph: "\u{F167A}"   // robot-outline
+                tint: root.accent
+                outlined: true
+                onActivated: root.brain.openTask(modelData)
+            }
         }
     }
 
