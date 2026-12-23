@@ -38,7 +38,9 @@ picks up the fix on the next save. The autostart process runs as
   around the shared `DrawerSurface`; outlines + seam painting live in
   `drawerShapes.js`), `BarTooltip`, `NotificationToast`, `Card`,
   `DrawerHeader` (badge + title + status line), `ExpandHeader` (chevron row
-  toggling an `ExpandArea`), `ActionButton` (tinted footer button),
+  toggling an `ExpandArea`), `SectionLabel` (small-caps group caption),
+  `ActionButton` (tinted footer button), `IconButton` (borderless glyph button),
+  `RefreshButton` (header refresh that turns into a spinner while busy),
   `StyledSlider` (the shared slider look), `ExpandArea`, `Spinner`
 - `modules/` — one file per bar module (workspaces, clock, volume, …)
 
@@ -150,7 +152,8 @@ picks up the fix on the next save. The autostart process runs as
   `qs ipc call bluetooth toggle`, `qs ipc call updates toggle`,
   `qs ipc call audio toggle`, `qs ipc call mpris toggle`,
   `qs ipc call calendar toggle`, `qs ipc call power toggle`,
-  `qs ipc call brain toggle` (the Claude-in-`~/MyBrain` launcher),
+  `qs ipc call brain toggle` (the Claude-in-`~/MyBrain` launcher, plus the
+  active tasks from `brain work list --active`),
   `qs ipc call yubikey toggle` (only while a touch request is showing),
   `qs ipc call units toggle` (only while a unit has failed),
   `qs ipc call pkgs toggle` (only while a package in `~/.dotfiles/pkgs`
@@ -160,6 +163,7 @@ picks up the fix on the next save. The autostart process runs as
   `qs ipc call bluetooth connect <name>|disconnect <name>`,
   `qs ipc call mpris playpause|next|previous`, `qs ipc call units refresh`,
   `qs ipc call agents refresh` (forces every agent's usage check),
+  `qs ipc call brain refresh` (runs `brain sync`, then relists the tasks),
   `qs ipc call pkgs refresh` (the `pkgs` script calls it after a build or
   drop) and `qs ipc call updates refresh` (wired to a pacman hook,
   `etc/pacman.d/hooks/99-refresh_updates.hook`, for instant update-count

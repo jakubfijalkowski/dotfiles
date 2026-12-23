@@ -26,37 +26,6 @@ Column {
 
     spacing: 6
 
-    component IconButton: Rectangle {
-        id: btn
-        property string glyph: ""
-        property color tint: Theme.subtext1
-        signal activated()
-
-        width: 26
-        height: 26
-        radius: 7
-        color: btnMouse.containsMouse ? Theme.alpha(tint, 0.16) : "transparent"
-
-        Behavior on color { ColorAnimation { duration: Theme.hoverDuration; easing.type: Easing.InOutQuad } }
-
-        Text {
-            anchors.centerIn: parent
-            font.family: Theme.mdiFontFamily
-            font.pixelSize: 15
-            color: btn.tint
-            textFormat: Text.PlainText
-            text: btn.glyph
-        }
-
-        MouseArea {
-            id: btnMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: btn.activated()
-        }
-    }
-
     DrawerHeader {
         width: root.listWidth
         glyph: "\u{F0028}"   // alert-circle

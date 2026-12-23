@@ -1,0 +1,117 @@
+import QtQuick
+import qs
+import qs.components
+
+// One launchable session in the Brain drawer: badge, label, optional detail.
+// Card insets its children, so the click area lives beside it.
+Item {
+    id: root
+
+    required property color accent
+    required property string glyph
+    required property string label
+    property string detail: ""
+    property bool detailItalic: false
+    readonly property bool hovered: cardMouse.containsMouse
+    signal activated()
+
+    height: card.height
+
+    Card {
+        id: card
+        width: parent.width
+        padding: 10
+        color: root.hovered ? Theme.cardHoverBg : Theme.cardBg
+        border.color: root.hovered ? Theme.alpha(root.accent, 0.6) : Theme.cardBorder
+
+        Behavior on border.color { ColorAnimation { duration: Theme.hoverDuration; easing.type: Easing.InOutQuad } }
+
+        Item {
+            width: parent.width
+            height: Math.max(badge.height, info.implicitHeight)
+
+            Rectangle {
+                id: badge
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: 30
+                height: 30
+                radius: 9
+                color: Theme.chipBg(root.accent, true)
+                border.width: 1
+                border.color: Theme.chipBorder(root.accent, true)
+
+                Text {
+                    anchors.centerIn: parent
+                    font.family: Theme.mdiFontFamily
+                    font.pixelSize: 15
+                    color: root.accent
+                    textFormat: Text.PlainText
+                    text: root.glyph
+                }
+            }
+
+            Column {
+                id: info
+                anchors.left: badge.right
+                anchors.leftMargin: 10
+                anchors.right: chevron.left
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
+
+                Text {
+                    width: parent.width
+                    elide: Text.ElideRight
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.popupBodySize
+                    font.weight: Font.DemiBold
+                    color: Theme.text
+                    textFormat: Text.PlainText
+                    text: root.label
+                }
+
+                Text {
+                    width: parent.width
+                    visible: text !== ""
+                    wrapMode: Text.WordWrap
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.popupCaptionSize
+                    font.italic: root.detailItalic
+                    color: Theme.subtext0
+                    textFormat: Text.PlainText
+                    text: root.detail
+                }
+            }
+
+            Text {
+                id: chevron
+                anchors.right: parent.right
+                anchors.rightMargin: root.hovered ? 0 : 4
+                anchors.verticalCenter: parent.verticalCenter
+                font.family: Theme.mdiFontFamily
+                font.pixelSize: 16
+                color: root.hovered ? root.accent : Theme.overlay1
+                textFormat: Text.PlainText
+                text: "\u{F0142}"   // chevron-right
+
+                Behavior on anchors.rightMargin {
+                    NumberAnimation {
+                        duration: Theme.springDuration
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curveSpring
+                    }
+                }
+                Behavior on color { ColorAnimation { duration: Theme.hoverDuration; easing.type: Easing.InOutQuad } }
+            }
+        }
+    }
+
+    MouseArea {
+        id: cardMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.activated()
+    }
+}

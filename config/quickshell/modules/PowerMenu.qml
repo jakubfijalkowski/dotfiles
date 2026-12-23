@@ -27,15 +27,6 @@ Column {
 
     spacing: 14
 
-    component SectionLabel: Text {
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.popupMicroSize
-        font.weight: Font.DemiBold
-        font.capitalization: Font.AllUppercase
-        font.letterSpacing: 0.8
-        color: Theme.overlay1
-    }
-
     // Session actions
     component PowerTile: Rectangle {
         id: tile

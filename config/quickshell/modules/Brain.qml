@@ -5,7 +5,8 @@ import qs
 import qs.components
 
 // Starts Claude Code in ~/MyBrain, in one of the modes below: the prompt opens
-// the session, an empty one starts it bare.
+// the session, an empty one starts it bare. Active work tasks open through
+// `brain work open`, which syncs the task and makes the brain read-only.
 BarPill {
     id: root
 
@@ -17,10 +18,53 @@ BarPill {
           prompt: "Scan all inbound connections since the last scan and file anything that matters." },
     ]
 
-    function launch(mode: var) {
-        Apps.launch(["xdg-terminal-exec", "--dir=" + dir, "--", "claude"]
-            .concat(mode.prompt ? [mode.prompt] : []));
+    property var tasks: []
+    property bool tasksFailed: false
+    property string syncError: ""
+    readonly property bool syncing: syncProcess.running
+
+    function run(command: var) {
+        Apps.launch(["xdg-terminal-exec", "--dir=" + dir, "--", ...command]);
         drawer.open = false;
+    }
+
+    function launch(mode: var) {
+        run(["claude", ...(mode.prompt ? [mode.prompt] : [])]);
+    }
+
+    function openTask(name: string) {
+        run(["uv", "run", "brain", "work", "open", name]);
+    }
+
+    function refreshTasks() {
+        if (!taskList.running)
+            taskList.running = true;
+    }
+
+    function sync() {
+        if (syncing) return;
+        syncError = "";
+        syncProcess.running = true;
+    }
+
+    // One "<vault>: ok|skipped|failed (message)" line per vault; a sync that
+    // couldn't start prints none.
+    function parseSync(text: string) {
+        const lines = text.split("\n").map(l => l.match(/^(.+?): (ok|skipped|failed)\b/)).filter(m => m);
+        const missed = lines.filter(m => m[2] !== "ok").map(m => m[1]);
+        if (lines.length === 0)
+            syncError = "Sync failed";
+        else if (missed.length > 0)
+            syncError = "Not synced: " + missed.join(", ");
+        refreshTasks();
+    }
+
+    // Rows are "active     <name>"; with no tasks it prints a sentence instead.
+    function parseTasks(text: string) {
+        // A failed run prints nothing: keep the last good list.
+        tasksFailed = text.trim() === "";
+        if (!tasksFailed)
+            tasks = text.split("\n").map(l => l.match(/^active\s+(.+)$/)).filter(m => m).map(m => m[1]);
     }
 
     accent: Theme.maroon
@@ -35,10 +79,33 @@ BarPill {
             drawer.toggle();
     }
 
+    // Listed up front too, so the first open doesn't grow the drawer.
+    Component.onCompleted: refreshTasks()
+
+    Process {
+        id: taskList
+        workingDirectory: root.dir
+        command: ["uv", "run", "brain", "work", "list", "--active"]
+        stdout: StdioCollector {
+            onStreamFinished: root.parseTasks(text)
+        }
+    }
+
+    Process {
+        id: syncProcess
+        workingDirectory: root.dir
+        command: ["uv", "run", "brain", "sync"]
+        stdout: StdioCollector {
+            onStreamFinished: root.parseSync(text)
+        }
+    }
+
     BarDrawer {
         id: drawer
         anchorItem: root
         accent: root.accent
+
+        onOpenChanged: if (open) root.refreshTasks()
 
         BrainLauncher {
             brain: root
@@ -48,5 +115,6 @@ BarPill {
     IpcHandler {
         target: "brain"
         function toggle(): void { drawer.toggle(); }
+        function refresh(): void { root.sync(); }
     }
 }
