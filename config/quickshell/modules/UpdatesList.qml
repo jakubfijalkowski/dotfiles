@@ -7,12 +7,14 @@ import qs.components
 
 // Updates drawer: count header, a scrollable list of pending updates (name +
 // old→new version, AUR tagged), and footer buttons to upgrade all or just the
-// official repos. Fetched lazily on open.
+// official repos. Fetched lazily on open, or by the header's refresh button.
 Column {
     id: root
 
     signal opened()
     signal closeRequested()
+    // A refresh asked for by hand is done, so the pill should recount.
+    signal refreshed()
 
     readonly property int listWidth: 420
     readonly property int rowHeight: 32
@@ -27,6 +29,7 @@ Column {
     // refetching on every open.
     readonly property int refreshTtlMs: 5 * 60 * 1000
     property double lastFetched: 0
+    property bool forced: false
 
     ListModel { id: updatesModel }
 
@@ -41,11 +44,12 @@ Column {
         onRunningChanged: root.loading = running
     }
 
-    function refresh() {
+    function refresh(force: bool) {
         if (listProc.running)
             return;
-        if (lastFetched > 0 && Date.now() - lastFetched < refreshTtlMs)
+        if (!force && lastFetched > 0 && Date.now() - lastFetched < refreshTtlMs)
             return;
+        forced = force;
         listProc.running = true;
     }
 
@@ -67,9 +71,11 @@ Column {
         for (const r of rows)
             updatesModel.append(r);
         root.aurCount = rows.filter(r => r.aur).length;
+        if (forced)
+            refreshed();
     }
 
-    onOpened: refresh()
+    onOpened: refresh(false)
 
     spacing: 6
 
@@ -88,15 +94,17 @@ Column {
             return s;
         }
 
-        Spinner {
-            visible: root.loading && updatesModel.count > 0
-            color: Theme.yellow
+        RefreshButton {
+            visible: root.lastFetched > 0
+            busy: root.loading
+            tint: Theme.yellow
+            onActivated: root.refresh(true)
         }
     }
 
     // Loading placeholder (only before the first result arrives)
     Item {
-        visible: root.loading && updatesModel.count === 0
+        visible: root.loading && root.lastFetched === 0
         width: root.listWidth
         height: 2 * root.rowHeight
 

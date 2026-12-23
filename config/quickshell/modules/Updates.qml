@@ -12,9 +12,11 @@ BarPill {
     property string status: ""
     property string tip: ""
 
-    visible: status !== ""
+    // Kept up while the drawer is out, so a refresh that finds nothing doesn't
+    // take away its anchor.
+    visible: status !== "" || updatesPopup.shown
     accent: Theme.yellow
-    text: status
+    text: status || "\u{F303}"
     // script emits the Arch glyph (Symbols NF)
     fontFamily: Theme.iconFontFamily
     fontPixelSize: Theme.iconFontSize
@@ -37,6 +39,9 @@ BarPill {
         UpdatesList {
             id: updatesList
             onCloseRequested: updatesPopup.open = false
+            // Only after the list: both run checkupdates, which locks one
+            // shared temporary database.
+            onRefreshed: checkProcess.running = true
         }
     }
 
