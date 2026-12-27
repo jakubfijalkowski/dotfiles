@@ -133,5 +133,6 @@ xfsprogs
 yubico-piv-tool
 yubikey-manager
 yubikey-touch-detector
+zenity
 zip
 zsh
