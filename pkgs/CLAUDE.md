@@ -70,7 +70,9 @@ repo `[dotfiles]` at `/srv/pkgs`. That repo is listed **first** in
 ## Setup
 
 `./bootstrap` creates `/srv/pkgs` with an empty repo, copies
-`etc/pacman.conf` and `etc/aurutils/pacman-x86_64.conf`, and links `pkgs`.
+`etc/pacman.conf` and `etc/aurutils/pacman-x86_64.conf`, and links `pkgs`. It
+also runs `pkgs build` when something here is unbuilt, and installs our own
+packages (not the forks, which stand in for something in `packages/`).
 - The repo sits outside `$HOME` because pacman downloads as the `alpm` user,
   which can't enter `$HOME`.
 - The chroot's pacman config lists the official repos plus `[dotfiles]`, with

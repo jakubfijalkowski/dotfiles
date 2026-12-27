@@ -31,16 +31,17 @@ a whole directory (`~/.config/quickshell` → `config/quickshell`,
 `zshrc`, `~/.local/bin/check-updates` → `scripts/check-updates`). Consequences:
 
 - Editing a repo file edits the running config directly — no install/sync step.
-- `./bootstrap` (repo root) makes the links, then re-runs itself as root
-  (`sudo -s`) to copy `etc/`, create the `pkgs` repo and enable services. It is
-  safe to re-run: it skips links and files already in place, backs up what it
-  replaces into `~/.dotfiles.bak`, and leaves an active firewall alone.
-  Machine-specific parts (Wi-Fi via iwd, the laptop backlight rule, VS Code)
-  apply only where present. **This PC's live config is the reference**: when
-  the two disagree, change `bootstrap`, not the machine.
-- It does not install packages (`packages/` lists them), so don't assume every
-  repo file is live on a given machine. Verify with `ls -l` on the target
-  before relying on a change being live.
+- `./bootstrap` (repo root) sets up a fresh Arch install: it installs
+  `packages/` (as root, then yay for the AUR), builds `pkgs/`, makes the
+  links, and copies `etc/` and enables services as root. It is safe to
+  re-run: it skips what is already in place, backs up what it replaces into
+  `~/.dotfiles.bak` (`/root/.dotfiles.bak` for system files), and leaves an
+  active firewall alone. Machine-specific parts (AMD drivers, the Limine
+  hook, Wi-Fi via iwd, the laptop backlight rule, VS Code) apply only where
+  present. **This PC's live config is the reference**: when the two disagree,
+  change `bootstrap`, not the machine.
+- Don't assume every repo file is live on a given machine. Verify with
+  `ls -l` on the target before relying on a change being live.
 - Most stacks pick up changes on save (Hyprland reloads, QuickShell hot-reloads,
   zsh on new shell). See the sub-project file for the reload rule.
 
@@ -53,7 +54,8 @@ a whole directory (`~/.config/quickshell` → `config/quickshell`,
 | `scripts/` | `~/.local/bin/` | `check-updates`, `claude-usage`, `codex-usage`, `pkgs`, `yubikey-touch-requester`, `unblock-docker-bridge` — referenced by the bar and keybinds |
 | `pkgs/` | — | our own and forked AUR packages (PKGBUILDs), built into the `[dotfiles]` repo at `/srv/pkgs`; see `pkgs/CLAUDE.md` |
 | `etc/` | `/etc/` | system files (pacman, aurutils, systemd-networkd, sddm, pam, udev, iwd) — copies, not links: editing these needs **root**, and they are not hot-reloaded |
-| `packages/` | — | pacman/AUR package manifests: `base` (explicit repo pkgs), `aur`, `amd`. Kept in sync with what's installed |
+| `packages/` | — | what `bootstrap` installs, one name per line, sorted: `base` (official repos), `aur` (chaotic-aur and the AUR), `amd` (AMD machines). Kept in sync with what's installed, except Docker (and `ufw-docker`, which pulls it in) and Tailscale: those are left out on purpose; one missing name fails the whole install |
+| `usb/` | — | the install stick. `build` adds `install` to the official Arch ISO (no root needed); `install` sets up a plain Arch, clones this repo from GitHub and has `bootstrap` start on the first boot |
 | `gitconfig`, `gnupg/`, `fdignore` | `~/.gitconfig`, `~/.gnupg/`, … | misc dotfiles |
 
 ## Conventions

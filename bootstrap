@@ -1,8 +1,12 @@
-#!/usr/bin/env zsh
-set -e -o pipefail
+#!/usr/bin/env bash
+# Turns a plain Arch install into this setup: packages, linked config, system
+# files and services. README.md says what the install needs first. Run it as
+# your user. It asks for sudo itself, and running it again only does what is
+# still missing.
+set -euo pipefail
 
-script_name="$(basename "$0")"
-dotfiles_dir="$(cd "$(dirname "$0")"; pwd)"
+script="$(readlink -f "$0")"
+dotfiles_dir="$(dirname "$script")"
 cd "$dotfiles_dir"
 
 ##### Helpers
@@ -14,84 +18,149 @@ function section() {
   echo "#############################"
 }
 
-function link() {
-  from="$1"
-  to="$2"
-  if [[ -z "$to" ]]; then
-    to="$HOME/.$1"
-  fi
-
-  orig_file="$dotfiles_dir/$from"
-  dest_file="$to"
-
-  if [[ "$(readlink "$dest_file")" == "$orig_file" ]]; then
-    return
-  fi
-
-  # Backup if destination exists; -T so an earlier backup that is a link to a
-  # directory gets replaced instead of receiving this one.
-  if [[ -e "$dest_file" || -L "$dest_file" ]]; then
-    backup_dir="$HOME/.dotfiles.bak"
-    backup_path="$backup_dir$dest_file"
-    mkdir -p "$(dirname "$backup_path")"
-    mv -T "$dest_file" "$backup_path"
-    echo "Backed up $dest_file to $backup_path"
-  fi
-
-  # Create symlink
-  mkdir -p "$(dirname "$dest_file")"
-  ln -s "$orig_file" "$dest_file"
-  echo "$dest_file -> $orig_file"
+function die() {
+  echo "bootstrap: $*" >&2
+  exit 1
 }
 
-function copy() {
-  from="$dotfiles_dir/$1"
-  to="$2"
-  if [[ -z "$to" ]]; then
-    to="/$1"
-  fi
+# Moves whatever is at $1 into ~/.dotfiles.bak (root's home for system files),
+# next to any earlier backup of it.
+function backup() {
+  local path="$HOME/.dotfiles.bak$1"
+  [[ -e "$1" || -L "$1" ]] || return 0
+  mkdir -p "$(dirname "$path")"
+  mv -T --backup=numbered "$1" "$path"
+  echo "Backed up $1 to $path"
+}
 
-  if cmp -s "$from" "$to"; then
-    return
-  fi
-
-  # Backup if destination exists
-  if [[ -e "$to" || -L "$to" ]]; then
-    backup_dir="$HOME/.dotfiles.bak"
-    backup_path="$backup_dir$to"
-    mkdir -p "$(dirname "$backup_path")"
-    mv "$to" "$backup_path"
-    echo "Backed up $to to $backup_path"
-  fi
-
-  # Copy file
+# link <file in the repo> [destination, default ~/.<file>]
+function link() {
+  local from="$dotfiles_dir/$1" to="${2:-$HOME/.$1}"
+  [[ ! "$to" -ef "$from" ]] || return 0
+  backup "$to"
   mkdir -p "$(dirname "$to")"
-  cp -R "$from" "$to"
+  ln -s "$from" "$to"
+  echo "$to -> $from"
+}
+
+# copy <file in the repo> [destination, default /<file>]
+function copy() {
+  local from="$dotfiles_dir/$1" to="${2:-/$1}"
+  ! cmp -s "$from" "$to" || return 0
+  backup "$to"
+  install -Dm644 "$from" "$to"
   echo "$to <= $from"
 }
 
-# service <user|system> <unit> [optional]: an optional unit is skipped when
-# it isn't installed.
+# service <system|user> <unit> [optional]: an optional unit is skipped when it
+# isn't installed. Most user units need the desktop, so those start only when
+# it is already running.
 function service() {
-  target="$1"
-  name="$2"
-  if [[ "$3" == "optional" && -z "$(systemctl --$target list-unit-files --no-legend "$name")" ]]; then
+  local target="$1" name="$2" now=(--now)
+  if [[ "${3:-}" == "optional" && -z "$(systemctl "--$target" list-unit-files --no-legend "$name")" ]]; then
     echo "Skipping $target unit $name: not installed"
-    return
+    return 0
   fi
-  if [[ "$target" == "user" ]]; then
-    echo "Enabling user service $name"
-    systemctl --user enable --now $name
-  elif [[ "$target" == "system" ]]; then
-    echo "Enabling system service $name"
-    systemctl --system enable --now $name
+  if [[ "$target" == "user" ]] && ! systemctl --user -q is-active graphical-session.target; then
+    now=()
+  fi
+  echo "Enabling $target unit $name"
+  systemctl "--$target" enable "${now[@]}" "$name"
+}
+
+# The packages from the given lists that are not installed.
+function missing() {
+  local list names=()
+  for list in "$@"; do
+    mapfile -t -O "${#names[@]}" names <"packages/$list"
+  done
+  pacman -T "${names[@]}" || true
+}
+
+##### Root: packages from the repos
+
+function configure_pacman() {
+  section "Configuring pacman"
+
+  # The mirrorlist and keyring that pacman.conf needs for chaotic-aur, see
+  # https://aur.chaotic.cx/docs
+  if [[ ! -e /etc/pacman.d/chaotic-mirrorlist ]]; then
+    local key=EF925EA60F33D0CB85C44AD13056513887B78AEB
+    local url=https://cdn-mirror.chaotic.cx/chaotic-aur
+    pacman-key --recv-key "$key" --keyserver keyserver.ubuntu.com
+    pacman-key --lsign-key "$key"
+    pacman -U --noconfirm "$url/chaotic-keyring.pkg.tar.zst" "$url/chaotic-mirrorlist.pkg.tar.zst"
+  fi
+
+  # pacman.conf also lists our local repo (see pkgs/CLAUDE.md), so its
+  # database must exist first or every sync fails on it.
+  install -d -m 755 /srv/pkgs
+  [[ -e /srv/pkgs/dotfiles.db.tar.gz ]] || repo-add -q /srv/pkgs/dotfiles.db.tar.gz
+  chown -R "$SUDO_USER:" /srv/pkgs
+
+  copy "etc/pacman.conf"
+  copy "etc/aurutils/pacman-x86_64.conf"
+  copy "etc/pacman.d/hooks/99-refresh_updates.hook"
+  if [[ -d /boot/EFI/limine ]]; then
+    copy "etc/pacman.d/hooks/98-limine.hook"
   else
-    echo "Unknown service target"
-    exit 1
+    echo "Skipping the Limine hook: no /boot/EFI/limine"
   fi
 }
 
-##### Actions
+function install_repo_packages() {
+  section "Installing repo packages"
+  local lists=(base) packages
+  if grep -q AuthenticAMD /proc/cpuinfo; then
+    lists+=(amd)
+  else
+    echo "Not an AMD machine: install its microcode and Vulkan driver yourself"
+  fi
+
+  # yay installs the rest, and pkgs builds with aurutils.
+  mapfile -t packages < <(missing "${lists[@]}"; pacman -T yay aurutils || true)
+  if (( ${#packages[@]} )); then
+    pacman -Syu --needed --noconfirm "${packages[@]}"
+  else
+    echo "Nothing to install"
+  fi
+}
+
+##### User: our own packages and the AUR
+
+function install_aur_packages() {
+  local packages
+
+  # Some AUR packages build with cargo, and rustup comes without a toolchain.
+  if ! rustup default >/dev/null 2>&1; then
+    section "Installing the Rust toolchain"
+    rustup default stable
+  fi
+
+  section "Building our own packages"
+  if scripts/pkgs check --json | jq -e 'any(.packages[]; .status == "unbuilt")' >/dev/null; then
+    scripts/pkgs build || echo "Some packages were not built. Run 'pkgs build' again later."
+  else
+    echo "Nothing to build"
+  fi
+
+  section "Installing AUR packages"
+  mapfile -t packages < <(missing aur; missing_own_packages)
+  if (( ${#packages[@]} )); then
+    yay -Syu --needed --noconfirm "${packages[@]}"
+  else
+    echo "Nothing to install"
+  fi
+}
+
+# Our own packages (not the forks, which stand in for something on the lists)
+# that are built and not installed.
+function missing_own_packages() {
+  scripts/pkgs check --json |
+    jq -r '.packages[] | select(.kind == "own" and .repo != "" and .installed == "") | .name'
+}
+
+##### User: config
 
 function configure_user() {
   section "Configuring user dotfiles"
@@ -108,6 +177,7 @@ function configure_user() {
   link "config/spotify-flags.conf"
 
   # GPG configuration
+  mkdir -p -m 700 ~/.gnupg
   link "gnupg/gpg-agent.conf"
   link "gnupg/gpg.conf"
 
@@ -127,6 +197,7 @@ function configure_user() {
   link "config/hypr/conf"
 
   link "config/ghostty/config"
+  link "config/xdg-terminals.list"
 
   link "config/quickshell"
 
@@ -143,7 +214,7 @@ function configure_user() {
   link "config/systemd/user/ssh-add-keys.service"
 
   # VS Code configuration, where it is installed
-  if (( $+commands[code] )); then
+  if command -v code >/dev/null; then
     link "config/Code/User/settings.json"
     link "config/Code/User/locale.json"
     link "config/Code/User/keybindings.json"
@@ -158,23 +229,53 @@ function configure_user() {
   link "scripts/unblock-docker-bridge" "$HOME/.local/bin/unblock-docker-bridge"
   link "scripts/yubikey-touch-requester" "$HOME/.local/bin/yubikey-touch-requester"
 
+  # ssh-add-keys.service looks for keys in ~/.ssh, wpaperd for wallpapers.
+  mkdir -p -m 700 ~/.ssh
+  mkdir -p ~/Work ~/Documents/GDrive ~/.local/share/wallpapers
+
   section "Importing GPG key"
-  chmod 0700 ~/.gnupg
-  curl -s https://keybase.io/jakubfijalkowski/pgp_keys.asc | gpg --import
+  local key=7896A8C7E3283895
+  if gpg --list-keys "$key" >/dev/null 2>&1; then
+    echo "Already there"
+  else
+    curl -fsSL https://keybase.io/jakubfijalkowski/pgp_keys.asc | gpg --import ||
+      echo "Could not import $key, do it by hand"
+  fi
+
+  section "Desktop settings"
+  gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+  gsettings set org.gnome.desktop.interface gtk-theme Adwaita-dark
+  gsettings set org.gnome.desktop.interface icon-theme Yaru-blue
+  xdg-mime default google-chrome.desktop text/html x-scheme-handler/http x-scheme-handler/https
+  xdg-mime default org.gnome.Loupe.desktop image/jpeg image/png
 
   section "User services"
   systemctl --user daemon-reload
   service "user" "gnome-keyring-daemon.socket"
-  service "user" "hypridle.service"
-  service "user" "ssh-add-keys.service"
   service "user" "ssh-agent.socket"
+  service "user" "ssh-add-keys.service"
   service "user" "yubikey-touch-detector.socket"
-
+  service "user" "hypridle.service"
+  service "user" "hyprpolkitagent.service"
+  service "user" "app-com.mitchellh.ghostty.service"
   elephant service enable
 }
 
-function configure_root() {
+##### Root: system files and services
+
+function configure_system() {
   section "Configuring system files"
+
+  # Locale and console
+  copy "etc/locale.conf"
+  if ! cmp -s "etc/vconsole.conf" /etc/vconsole.conf; then
+    copy "etc/vconsole.conf"
+    mkinitcpio -P # the initramfs has its own copy
+  fi
+  if grep -qE '^#(en_US|pl_PL)\.UTF-8' /etc/locale.gen; then
+    sed -i -E 's/^#((en_US|pl_PL)\.UTF-8)/\1/' /etc/locale.gen
+    locale-gen
+  fi
 
   # Network configuration; Wi-Fi only where iwd is installed
   copy "etc/systemd/resolved.conf"
@@ -184,21 +285,6 @@ function configure_root() {
     copy "etc/systemd/network/19-home.network"
     copy "etc/systemd/network/20-wireless.network"
   fi
-
-  if [[ ! -e /etc/pacman.d/chaotic-mirrorlist ]]; then
-    echo "pacman.conf uses chaotic-aur: install chaotic-keyring and chaotic-mirrorlist first"
-    exit 1
-  fi
-
-  # Package manager. pacman.conf lists our local repo (see pkgs/CLAUDE.md),
-  # so its database must exist first or every sync fails on it.
-  install -d -m 755 /srv/pkgs
-  [[ -e /srv/pkgs/dotfiles.db.tar.gz ]] || repo-add -q /srv/pkgs/dotfiles.db.tar.gz
-  chown -R "${SUDO_USER:?run ./bootstrap as your user}:" /srv/pkgs
-  copy "etc/pacman.conf"
-  copy "etc/aurutils/pacman-x86_64.conf"
-  copy "etc/pacman.d/hooks/98-limine.hook"
-  copy "etc/pacman.d/hooks/99-refresh_updates.hook"
 
   # PAM configuration
   copy "etc/pam.d/sudo"
@@ -210,16 +296,23 @@ function configure_root() {
   copy "etc/sddm.conf.d/wayland.conf"
   copy "etc/sddm.conf.d/hyprland.lua" "/opt/hyprsddm/hyprland.lua"
 
-  section "System services"
-  systemctl daemon-reload
-  service "system" "iwd.service" optional
-  service "system" "pcscd.socket"
-  service "system" "ufw.service"
+  # udev
+  if [[ -e /sys/class/backlight/intel_backlight ]]; then
+    copy "etc/udev/rules.d/20-backlight.rules"
+    udevadm control --reload
+    udevadm trigger
+  fi
+
+  section "Configuring $SUDO_USER"
+  usermod --shell /usr/bin/zsh --append --groups libvirt "$SUDO_USER"
 
   section "Configuring network"
-  ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
   service "system" "systemd-networkd.service"
   service "system" "systemd-resolved.service"
+  if [[ ! /etc/resolv.conf -ef /run/systemd/resolve/stub-resolv.conf ]]; then
+    ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+  fi
+  service "system" "iwd.service" optional
 
   # Only on first setup: a reset would drop rules added since, like the
   # Docker bridges unblock-docker-bridge opens.
@@ -230,39 +323,55 @@ function configure_root() {
     ufw --force reset >/dev/null
     ufw default allow outgoing
     ufw default deny incoming
-    ufw enable
+    ufw --force enable
     find /etc/ufw -type f -name '*.rules.*' -delete
   fi
 
-  section "udev rules"
-  if [[ -e /sys/class/backlight/intel_backlight ]]; then
-    copy "etc/udev/rules.d/20-backlight.rules"
-  fi
-  udevadm control --reload
-  udevadm trigger
+  section "System services"
+  systemctl daemon-reload
+  service "system" "ufw.service"
+  service "system" "systemd-timesyncd.service"
+  service "system" "reflector.timer"
+  service "system" "bluetooth.service"
+  service "system" "pcscd.socket"
+  # Not started: it would take over the screen this runs on.
+  systemctl enable sddm.service
 }
 
-function enable_sddm() {
-  service "system" "sddm.service"
+##### Main
+
+function as_root() {
+  sudo "$script" --root "$1"
 }
 
-function run_root_config() {
-  section "Switching to root and running config"
-  sudo -s "$dotfiles_dir/$script_name"
-}
-
-function prepare_default_dirs() {
-  section "Making default directories"
-  mkdir -p ~/Work
-  mkdir -p ~/Documents/GDrive
-}
-
-if [[ "$(whoami)" == "root" ]]; then
-  configure_root
-  enable_sddm
-else
-  configure_user
-  prepare_default_dirs
-  run_root_config
+if [[ "${1:-}" == "--root" ]]; then
+  [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]] || die "run ./bootstrap as your user"
+  case "${2:-}" in
+    packages) configure_pacman; install_repo_packages ;;
+    system) configure_system ;;
+    *) die "unknown step ${2:-}" ;;
+  esac
+  exit
 fi
 
+(( EUID != 0 )) || die "run it as your user, not as root"
+
+# Downloads and builds outlast sudo's timeout, and a second password prompt
+# gives up after a few minutes. So ask once and stay authenticated.
+sudo -v
+while sleep 45; do sudo -nv; done 2>/dev/null &
+trap "kill $! 2>/dev/null || true" EXIT
+
+as_root packages
+install_aur_packages
+
+# ufw loads kernel modules, and an upgrade removes the running kernel's.
+if [[ ! -d "/usr/lib/modules/$(uname -r)" ]]; then
+  section "The kernel was upgraded: reboot, then run ./bootstrap again"
+  exit 1
+fi
+
+configure_user
+as_root system
+
+section "Done. Reboot to get to the desktop."

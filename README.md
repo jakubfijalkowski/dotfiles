@@ -28,7 +28,8 @@ Notable software used by this config:
 | [`scripts/`](scripts) | `~/.local/bin/` | helpers referenced by the bar and keybinds |
 | [`etc/`](etc) | `/etc/` | system files (pacman, aurutils, systemd-networkd, sddm, pam, udev, iwd) |
 | [`pkgs/`](pkgs) | `/srv/pkgs` | own and forked AUR packages, built by `pkgs` into a local `[dotfiles]` repo |
-| [`packages/`](packages) | - | pacman/AUR manifests (`base`, `aur`, `amd`) - mostly unmaintained |
+| [`usb/`](usb) | - | the install stick: `build` makes its image, `install` runs on it |
+| [`packages/`](packages) | - | what `bootstrap` installs: `base` (official repos), `aur` (chaotic-aur and the AUR), `amd` (AMD machines only) |
 
 The user config is **symlinked** into this repo, so editing a file here edits
 the running config directly - most stacks pick the change up on save. The
@@ -36,6 +37,49 @@ the running config directly - most stacks pick the change up on save. The
 
 ## Setup
 
-Install the packages (with chaotic-aur set up first), then run `./bootstrap`
-as your user. It links the config, then asks for sudo to copy `etc/`, create
-the local package repo and enable services. Re-running it is safe.
+### From a USB stick
+
+`usb/build` makes the image out of the official Arch ISO (it needs
+`libisoburn` and `mtools`, but no root). Write it to a stick, boot it in UEFI
+mode with Secure Boot off, and answer its questions: Ethernet or Wi-Fi, the
+host name, the user and the disk, **which it erases whole**. It installs a
+plain, unencrypted Arch with Limine, clones this repo from GitHub (so push
+first) and reboots. `./bootstrap` then starts by itself.
+
+```sh
+usb/build ~/Downloads/dotfiles-arch.iso
+sudo dd if=~/Downloads/dotfiles-arch.iso of=/dev/sdX bs=4M oflag=sync status=progress
+```
+
+### On an Arch that is already there
+
+`./bootstrap` turns a plain Arch install into this setup. The install needs:
+
+ - `base linux linux-firmware sudo git`, a working network, the time zone and
+   the hostname. On Wi-Fi the network has to be `iwd` with systemd-networkd;
+ - your user, in `wheel`, with `wheel` allowed in sudoers;
+ - a boot loader. With Limine in `/boot/EFI/limine`, a pacman hook keeps it up
+   to date.
+
+Then, as your user:
+
+```sh
+git clone https://github.com/jakubfijalkowski/dotfiles.git ~/.dotfiles
+~/.dotfiles/bootstrap
+```
+
+It asks for the sudo password, then runs on its own (AUR packages are built
+without showing their PKGBUILDs). It installs the packages, links the config,
+copies `etc/`, sets up the firewall and enables the services. If it stops,
+run it again: it only does what is still missing. Reboot at the end.
+
+It leaves the accounts and private files to you:
+
+ - `~/.dotfiles-private` (the git identities), `~/.ssh` and the GPG secret key;
+ - `~/.config/Yubico/u2f_keys`; until then sudo, SDDM and hyprlock ask for the
+   password;
+ - `~/.local/share/wallpapers`, with `hyprlock.png` for the lock screen;
+ - `gh auth login`, 1Password, Claude and the rest.
+
+Docker (with `ufw-docker`) and Tailscale are not part of it: install and
+enable them by hand where they are needed.
