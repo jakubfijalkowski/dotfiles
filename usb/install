@@ -5,7 +5,7 @@
 set -euo pipefail
 
 repo="${DOTFILES_REPO:-https://github.com/jakubfijalkowski/dotfiles.git}"
-wifi=""
+wifi="" encrypt=""
 
 function section() {
   printf '\n\e[1m== %s\e[0m\n' "$*"
@@ -22,9 +22,8 @@ trap 'echo; echo "Stopped. To start again: /run/archiso/bootmnt/dotfiles-install
 
 # ask <variable> <question> [default]
 function ask() {
-  local answer
-  read -rp "$2${3:+ [$3]}: " answer
-  printf -v "$1" '%s' "${answer:-${3:-}}"
+  read -rp "$2${3:+ [$3]}: " # into REPLY: a local could shadow the caller's variable
+  printf -v "$1" '%s' "${REPLY:-${3:-}}"
 }
 
 function ask_password() {
@@ -113,14 +112,76 @@ function choose_user() {
   ask_password
 }
 
+function choose_encryption() {
+  local answer=""
+  section "Disk encryption"
+  echo "Every boot then needs one of your YubiKeys, its FIDO2 PIN and a touch."
+  echo "You enroll the keys once the disk is chosen, and can add more later."
+  until [[ "$answer" == [yn] ]]; do ask answer "Encrypt the disk? (y/n)"; done
+  [[ "$answer" == n ]] || encrypt=1
+}
+
 ##### Installation
+
+function yubikeys() {
+  fido2-token -L | cut -d: -f1
+}
+
+# Any number of keys, each in its own LUKS key slot. $1 unlocks the disk.
+function enroll_yubikeys() {
+  local count=0 answer keys
+  while true; do
+    section "YubiKeys enrolled: $count"
+    ask answer "Plug in one YubiKey and press Enter, or type done"
+    if [[ "$answer" == done ]]; then
+      (( count == 0 )) || return 0
+      ask answer "Without a YubiKey, every boot needs the long recovery key. Go on? (y/n)"
+      [[ "$answer" != y ]] || return 0
+      continue
+    fi
+    mapfile -t keys < <(yubikeys)
+    if (( ${#keys[@]} != 1 )); then
+      echo "Found ${#keys[@]} keys, it has to be exactly one"
+      continue
+    fi
+    if fido2-token -I "${keys[0]}" | grep -qw noclientPin; then
+      echo "This key has no FIDO2 PIN yet, so set one (4 characters or more)"
+      fido2-token -S "${keys[0]}" || continue
+    fi
+    systemd-cryptenroll --unlock-key-file="$1" --fido2-device="${keys[0]}" \
+      --fido2-with-client-pin=yes --fido2-with-user-presence=yes "$partition" || continue
+    count=$((count + 1))
+    # So that the same key isn't enrolled twice by mistake.
+    echo "Now take this key out"
+    while [[ -n "$(yubikeys)" ]]; do sleep 0.5; done
+  done
+}
+
+# A throwaway key opens the disk until the YubiKeys and the recovery key are in.
+function encrypt_root() {
+  local key log
+  section "Encrypting $partition"
+  key="$(mktemp)" log="$(mktemp)" # in RAM, like everything on the live system
+  head -c 64 /dev/urandom >"$key"
+  cryptsetup luksFormat -q --type luks2 --key-file "$key" "$partition"
+  cryptsetup open --key-file "$key" "$partition" root
+  root=/dev/mapper/root
+  recovery="$(systemd-cryptenroll --unlock-key-file="$key" --recovery-key "$partition" 2>"$log")" ||
+    die "no recovery key: $(cat "$log")"
+  enroll_yubikeys "$key"
+  cryptsetup luksRemoveKey -q "$partition" "$key"
+  rm "$key" "$log"
+}
 
 function prepare_disk() {
   section "Partitioning $disk"
   local part="$disk"
   [[ ! "$disk" =~ [0-9]$ ]] || part="${disk}p"
-  esp="${part}1" root="${part}2"
+  esp="${part}1" partition="${part}2" root="${part}2"
   umount -qR /mnt || true
+  [[ ! -e /dev/mapper/root ]] || cryptsetup close root
+  # What was on the disk before may have been in plain text.
+  [[ -z "$encrypt" ]] || blkdiscard -qf "$disk" 2>/dev/null || true
   wipefs -qaf "$disk"
   sfdisk -q "$disk" <<PARTITIONS
 label: gpt
@@ -129,6 +190,7 @@ type=L
 PARTITIONS
   udevadm settle
   mkfs.vfat -F32 "$esp" >/dev/null
+  [[ -z "$encrypt" ]] || encrypt_root
   mkfs.xfs -qf "$root"
   udevadm settle
   mount -t xfs "$root" /mnt
@@ -141,7 +203,7 @@ function install_arch() {
   until systemctl -q is-active pacman-init.service; do sleep 1; done
   pacman -Sy --noconfirm --needed archlinux-keyring
   pacstrap -K /mnt base linux linux-firmware xfsprogs limine efibootmgr sudo git \
-    ${wifi:+iwd wireless-regdb}
+    ${wifi:+iwd wireless-regdb} ${encrypt:+libfido2}
   genfstab -U /mnt >>/mnt/etc/fstab
 
   echo "$hostname" >/mnt/etc/hostname
@@ -150,6 +212,13 @@ function install_arch() {
   echo "KEYMAP=pl" >/mnt/etc/vconsole.conf
   sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /mnt/etc/locale.gen
   arch-chroot /mnt locale-gen
+  if [[ -n "$encrypt" ]]; then
+    # The default hooks, plus sd-encrypt. With keyboard before autodetect, the
+    # PIN can be typed on any keyboard, not only on one plugged in right now.
+    install -Dm644 /dev/stdin /mnt/etc/mkinitcpio.conf.d/encryption.conf <<'HOOKS'
+HOOKS=(base systemd keyboard autodetect microcode modconf kms keymap sd-vconsole block sd-encrypt filesystems fsck)
+HOOKS
+  fi
   arch-chroot /mnt mkinitcpio -P
 
   arch-chroot /mnt useradd -m -G wheel "$user"
@@ -162,7 +231,14 @@ function install_arch() {
 # firmware that drops boot entries needs a copy too.
 function install_boot_loader() {
   section "Installing Limine"
-  local dirs=(/mnt/boot/EFI/limine) dir
+  local dirs=(/mnt/boot/EFI/limine) dir cmdline
+  if [[ -n "$encrypt" ]]; then
+    cmdline="rd.luks.name=$(blkid -s UUID -o value "$partition")=root rd.luks.options=fido2-device=auto"
+    # Otherwise it asks for a PIN, twice, before it looks for a YubiKey.
+    cmdline+=" systemd.setenv=SYSTEMD_CRYPTSETUP_USE_TOKEN_MODULE=0 root=$root"
+  else
+    cmdline="root=UUID=$(blkid -s UUID -o value "$root")"
+  fi
   efibootmgr --create --disk "$disk" --part 1 --label "Arch Linux" \
     --loader '\EFI\limine\BOOTX64.EFI' --unicode >/dev/null || dirs+=(/mnt/boot/EFI/BOOT)
   for dir in "${dirs[@]}"; do
@@ -174,7 +250,7 @@ timeout: 1
     protocol: linux
     path: boot():/vmlinuz-linux
     module_path: boot():/initramfs-linux.img
-    cmdline: quiet root=UUID=$(blkid -s UUID -o value "$root") rw
+    cmdline: quiet $cmdline rw
 CONFIG
   done
 }
@@ -224,6 +300,11 @@ fi
 PROFILE
 }
 
+# No newline at the end, so that the file works as a key file.
+function save_recovery_key() {
+  install -m 600 /dev/stdin /mnt/root/luks-recovery-key.txt < <(printf '%s' "$recovery")
+}
+
 ##### Main
 
 (( EUID == 0 )) || die "run it as root, on the USB stick"
@@ -235,6 +316,7 @@ loadkeys pl
 echo "This installs Arch and the dotfiles. Nothing is written until you confirm the disk."
 choose_network
 choose_user
+choose_encryption
 choose_disk
 
 prepare_disk
@@ -243,10 +325,18 @@ install_boot_loader
 clone_dotfiles
 configure_network
 schedule_bootstrap
+[[ -z "$encrypt" ]] || save_recovery_key
 umount -R /mnt
+[[ -z "$encrypt" ]] || cryptsetup close root
 
 trap - EXIT
 section "Done"
+if [[ -n "$encrypt" ]]; then
+  printf 'Recovery key, which opens the disk without a YubiKey:\n\n    %s\n\n' "$recovery"
+  echo "Write it down now, in case a YubiKey doesn't work. The new system also has it in"
+  echo "/root/luks-recovery-key.txt: print it from there, then delete the file."
+  echo
+fi
 echo "The next boot asks for your sudo password and sets up the rest."
 read -rp "Take the USB stick out, then press Enter to reboot "
 reboot

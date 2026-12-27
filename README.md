@@ -42,14 +42,29 @@ the running config directly - most stacks pick the change up on save. The
 `usb/build` makes the image out of the official Arch ISO (it needs
 `libisoburn` and `mtools`, but no root). Write it to a stick, boot it in UEFI
 mode with Secure Boot off, and answer its questions: Ethernet or Wi-Fi, the
-host name, the user and the disk, **which it erases whole**. It installs a
-plain, unencrypted Arch with Limine, clones this repo from GitHub (so push
-first) and reboots. `./bootstrap` then starts by itself.
+host name, the user, whether to encrypt, and the disk, **which it erases
+whole**. It installs a plain Arch with Limine, clones this repo from GitHub
+(so push first) and reboots. `./bootstrap` then starts by itself.
 
 ```sh
 usb/build ~/Downloads/dotfiles-arch.iso
 sudo dd if=~/Downloads/dotfiles-arch.iso of=/dev/sdX bs=4M oflag=sync status=progress
 ```
+
+With encryption (LUKS2, everything but `/boot`), each boot needs one of the
+enrolled YubiKeys, its FIDO2 PIN and a touch. The installer enrolls as many
+keys as you like, one at a time, and tells the slot each one gets: note it
+down, as nothing else tells them apart. It also makes a recovery key, shown at
+the end and kept in `/root/luks-recovery-key.txt`: print it, then delete the
+file. To boot with it, leave the YubiKey out and wait 30 seconds.
+
+```sh
+sudo systemd-cryptenroll --fido2-device=auto         # add a key: plug in only that one
+sudo systemd-cryptenroll                             # list the slots
+sudo systemd-cryptenroll --wipe-slot=3 /dev/nvme0n1p2  # forget a lost key
+```
+
+Adding a key asks for the "current passphrase": that is the recovery key.
 
 ### On an Arch that is already there
 
