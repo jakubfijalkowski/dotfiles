@@ -2,7 +2,7 @@
 Operation = Install
 Operation = Upgrade
 Type = Package
-Target = limine              
+Target = limine
 
 [Action]
 Description = Deploying Limine after upgrade...
