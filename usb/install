@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# Runs on the USB stick that usb/build makes: puts a plain Arch on a disk,
+# clones this repo, and has ./bootstrap start by itself on the first boot
+# (it needs a running system, so it can't run from here).
+set -euo pipefail
+
+repo="${DOTFILES_REPO:-https://github.com/jakubfijalkowski/dotfiles.git}"
+wifi=""
+
+function section() {
+  printf '\n\e[1m== %s\e[0m\n' "$*"
+}
+
+function die() {
+  echo "install: $*" >&2
+  exit 1
+}
+
+trap 'echo; echo "Stopped. To start again: /run/archiso/bootmnt/dotfiles-install"' EXIT
+
+##### Questions
+
+# ask <variable> <question> [default]
+function ask() {
+  local answer
+  read -rp "$2${3:+ [$3]}: " answer
+  printf -v "$1" '%s' "${answer:-${3:-}}"
+}
+
+function ask_password() {
+  local again
+  while true; do
+    read -rsp "Password for $user: " password; echo
+    read -rsp "Again: " again; echo
+    [[ -z "$password" || "$password" != "$again" ]] || return 0
+    echo "Empty or not the same, try again"
+  done
+}
+
+function online() {
+  curl -sf -o /dev/null --max-time 5 https://archlinux.org
+}
+
+function wait_online() {
+  local i
+  echo "Waiting for the connection..."
+  for i in {1..15}; do
+    ! online || return 0
+    sleep 1
+  done
+  echo "Still offline"
+  return 1
+}
+
+function connect_wifi() {
+  local device ssid passphrase connect=connect
+  device="$(basename "$(dirname "$(compgen -G '/sys/class/net/*/phy80211' | head -1)")")"
+  if [[ -z "$device" || "$device" == "." ]]; then
+    echo "No Wi-Fi card found"
+    return 1
+  fi
+  rfkill unblock wifi || true
+  iwctl station "$device" scan || true
+  sleep 3
+  iwctl station "$device" get-networks
+  ask ssid "Network name"
+  [[ -n "$ssid" ]] || return 1
+  read -rsp "Password (empty for an open network): " passphrase; echo
+  iwctl station "$device" get-networks | grep -qF -- "$ssid" || connect=connect-hidden
+  iwctl ${passphrase:+--passphrase "$passphrase"} station "$device" "$connect" "$ssid" || return 1
+  wait_online || return 1
+  wifi=1
+}
+
+function choose_network() {
+  local choice
+  while true; do
+    section "Network"
+    echo "  1) Ethernet"
+    echo "  2) Wi-Fi"
+    ask choice "Connect with" 1
+    case "$choice" in
+      1) ! wait_online || return 0 ;;
+      2) ! connect_wifi || return 0 ;;
+    esac
+  done
+}
+
+function choose_disk() {
+  local disks usb choice
+  # The stick itself is not a place to install to.
+  usb="$(lsblk -npso NAME "$(findmnt -no SOURCE /run/archiso/bootmnt)" | tail -1 | tr -dc 'a-z0-9/')"
+  mapfile -t disks < <(lsblk -dnpo NAME,TYPE,RO | awk -v usb="$usb" '$2 == "disk" && $3 == 0 && $1 != usb && $1 !~ /zram/ { print $1 }')
+  (( ${#disks[@]} )) || die "no disk to install to"
+  while true; do
+    section "Disk"
+    PS3="Install to: "
+    lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MODEL "${disks[@]}"
+    echo
+    select disk in "${disks[@]}"; do [[ -z "$disk" ]] || break; done
+    [[ -n "${disk:-}" ]] || die "no disk chosen"
+    ask choice "EVERYTHING on $disk will be erased. Type its name again to go on"
+    [[ "$choice" != "$disk" ]] || return 0
+    echo "That is not $disk"
+  done
+}
+
+function choose_user() {
+  section "Machine and user"
+  hostname="" user=""
+  until [[ "$hostname" =~ ^[a-z0-9]([a-z0-9-]{0,62})$ ]]; do ask hostname "Host name (a-z, 0-9, -)"; done
+  until [[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; do ask user "User name" fiolek; done
+  ask_password
+}
+
+##### Installation
+
+function prepare_disk() {
+  section "Partitioning $disk"
+  local part="$disk"
+  [[ ! "$disk" =~ [0-9]$ ]] || part="${disk}p"
+  esp="${part}1" root="${part}2"
+  umount -qR /mnt || true
+  wipefs -qaf "$disk"
+  sfdisk -q "$disk" <<PARTITIONS
+label: gpt
+size=4G, type=U
+type=L
+PARTITIONS
+  udevadm settle
+  mkfs.vfat -F32 "$esp" >/dev/null
+  mkfs.xfs -qf "$root"
+  udevadm settle
+  mount -t xfs "$root" /mnt
+  mount --mkdir -o umask=0077 "$esp" /mnt/boot
+}
+
+function install_arch() {
+  section "Installing Arch"
+  # The keyring on an old stick may miss the keys of new packagers.
+  until systemctl -q is-active pacman-init.service; do sleep 1; done
+  pacman -Sy --noconfirm --needed archlinux-keyring
+  pacstrap -K /mnt base linux linux-firmware xfsprogs limine efibootmgr sudo git \
+    ${wifi:+iwd wireless-regdb}
+  genfstab -U /mnt >>/mnt/etc/fstab
+
+  echo "$hostname" >/mnt/etc/hostname
+  ln -sf /usr/share/zoneinfo/Europe/Warsaw /mnt/etc/localtime
+  echo "LANG=en_US.UTF-8" >/mnt/etc/locale.conf
+  echo "KEYMAP=pl" >/mnt/etc/vconsole.conf
+  sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /mnt/etc/locale.gen
+  arch-chroot /mnt locale-gen
+  arch-chroot /mnt mkinitcpio -P
+
+  arch-chroot /mnt useradd -m -G wheel "$user"
+  printf '%s:%s\n' "$user" "$password" | arch-chroot /mnt chpasswd
+  arch-chroot /mnt passwd -l root
+  install -m 440 /dev/stdin /mnt/etc/sudoers.d/wheel <<<'%wheel ALL=(ALL:ALL) ALL'
+}
+
+# Limine only looks for its config next to itself, so the fallback for
+# firmware that drops boot entries needs a copy too.
+function install_boot_loader() {
+  section "Installing Limine"
+  local dirs=(/mnt/boot/EFI/limine) dir
+  efibootmgr --create --disk "$disk" --part 1 --label "Arch Linux" \
+    --loader '\EFI\limine\BOOTX64.EFI' --unicode >/dev/null || dirs+=(/mnt/boot/EFI/BOOT)
+  for dir in "${dirs[@]}"; do
+    install -Dm644 /mnt/usr/share/limine/BOOTX64.EFI "$dir/BOOTX64.EFI"
+    cat >"$dir/limine.conf" <<CONFIG
+timeout: 1
+
+/Arch
+    protocol: linux
+    path: boot():/vmlinuz-linux
+    module_path: boot():/initramfs-linux.img
+    cmdline: quiet root=UUID=$(blkid -s UUID -o value "$root") rw
+CONFIG
+  done
+}
+
+function clone_dotfiles() {
+  section "Cloning the dotfiles"
+  arch-chroot /mnt runuser -l "$user" -c "git clone '$repo' ~/.dotfiles"
+}
+
+# The network as bootstrap will set it up, with the Wi-Fi password used here.
+function configure_network() {
+  local etc="/mnt/home/$user/.dotfiles/etc" files=(systemd/network/89-ethernet.network) file
+  if [[ -n "$wifi" ]]; then
+    files+=(systemd/network/{19-home,20-wireless}.network iwd/main.conf)
+    install -d -m 700 /mnt/var/lib/iwd
+    find /var/lib/iwd -maxdepth 1 -type f -exec install -m 600 -t /mnt/var/lib/iwd {} +
+    arch-chroot /mnt systemctl enable iwd
+  fi
+  for file in "${files[@]}"; do install -Dm644 "$etc/$file" "/mnt/etc/$file"; done
+  arch-chroot /mnt systemctl enable systemd-networkd systemd-resolved systemd-timesyncd
+  ln -sf /run/systemd/resolve/stub-resolv.conf /mnt/etc/resolv.conf
+}
+
+# Logs in on the first screen and runs bootstrap there. Both files go away
+# once it succeeds.
+function schedule_bootstrap() {
+  install -Dm644 /dev/stdin /mnt/etc/systemd/system/getty@tty1.service.d/dotfiles-bootstrap.conf <<UNIT
+[Service]
+ExecStart=
+ExecStart=-/usr/bin/agetty --autologin $user --noclear %I \$TERM
+UNIT
+  install -Dm644 /dev/stdin /mnt/etc/profile.d/dotfiles-bootstrap.sh <<'PROFILE'
+# From usb/install: runs ./bootstrap on the first boot, then removes itself.
+if [ "$(tty)" = /dev/tty1 ]; then
+  echo "Waiting for the network (Ctrl-C for a shell)..."
+  until curl -sf -o /dev/null --max-time 5 https://archlinux.org; do sleep 2; done
+  if ~/.dotfiles/bootstrap; then
+    sudo rm -r /etc/profile.d/dotfiles-bootstrap.sh /etc/systemd/system/getty@tty1.service.d
+    read -rp "Press Enter to reboot into the desktop "
+    sudo systemctl reboot
+  else
+    echo
+    echo "bootstrap stopped. To go on, run ~/.dotfiles/bootstrap or restart with Ctrl-Alt-Del"
+    echo "(three wrong passwords lock sudo for 10 minutes; a restart lifts that)."
+  fi
+fi
+PROFILE
+}
+
+##### Main
+
+(( EUID == 0 )) || die "run it as root, on the USB stick"
+[[ -d /sys/firmware/efi ]] || die "boot the stick in UEFI mode"
+[[ -d /run/archiso/bootmnt ]] || die "this only runs on the USB stick"
+loadkeys pl
+(( $(cut -d, -f1 /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo 0) < 2500 )) || setfont ter-132n
+
+echo "This installs Arch and the dotfiles. Nothing is written until you confirm the disk."
+choose_network
+choose_user
+choose_disk
+
+prepare_disk
+install_arch
+install_boot_loader
+clone_dotfiles
+configure_network
+schedule_bootstrap
+umount -R /mnt
+
+trap - EXIT
+section "Done"
+echo "The next boot asks for your sudo password and sets up the rest."
+read -rp "Take the USB stick out, then press Enter to reboot "
+reboot

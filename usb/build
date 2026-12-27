@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# usb/build [output]: makes the install stick's image out of the official Arch
+# ISO: the same files, plus usb/install and a boot entry that starts it.
+# Needs no root, only libisoburn and mtools.
+set -euo pipefail
+
+here="$(dirname "$(readlink -f "$0")")"
+out="$(realpath "${1:-dotfiles-arch.iso}")"
+mirror=https://geo.mirror.pkgbuild.com/iso/latest
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-usb"
+
+for tool in xorriso mcopy; do
+  command -v "$tool" >/dev/null || { echo "usb/build: needs $tool: pacman -S libisoburn mtools" >&2; exit 1; }
+done
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$cache"
+cd "$cache"
+
+echo ":: getting the Arch ISO"
+curl -fsSL -o archlinux-x86_64.iso.sig "$mirror/archlinux-x86_64.iso.sig"
+if ! pacman-key --verify archlinux-x86_64.iso.sig >/dev/null 2>&1; then
+  curl -fL -o archlinux-x86_64.iso "$mirror/archlinux-x86_64.iso"
+  pacman-key --verify archlinux-x86_64.iso.sig
+fi
+
+echo ":: adding the installer"
+xorriso -osirrox on -indev archlinux-x86_64.iso -extract_boot_images "$work" 2>/dev/null
+esp="$work/eltorito_img2_uefi.img"
+chmod u+w "$esp"
+options="$(mtype -i "$esp" ::/loader/entries/01-archiso-linux.conf | sed -n 's/^options *//p')"
+# How the live system finds its own disk, so the new image has to keep it.
+uuid="$(grep -oP 'archisosearchuuid=\K[0-9-]+' <<<"$options" | tr -d -)"
+[[ -n "$uuid" ]] || { echo "usb/build: the ISO's boot entry changed" >&2; exit 1; }
+
+# script= is archiso's own hook. It reads the script from the stick, which
+# copytoram would unmount.
+cat >"$work/entry" <<ENTRY
+title    Install Arch with the dotfiles
+sort-key 00
+linux    /arch/boot/x86_64/vmlinuz-linux
+initrd   /arch/boot/x86_64/initramfs-linux.img
+options  $options copytoram=n script=/run/archiso/bootmnt/dotfiles-install
+ENTRY
+printf 'timeout 5\ndefault 00-dotfiles.conf\n' >"$work/loader"
+mcopy -o -i "$esp" "$work/entry" ::/loader/entries/00-dotfiles.conf
+mcopy -o -i "$esp" "$work/loader" ::/loader/loader.conf
+
+rm -f "$out"
+xorriso -indev archlinux-x86_64.iso -outdev "$out" \
+  -map "$here/install" /dotfiles-install -chmod 0755 /dotfiles-install -- \
+  -boot_image any replay \
+  -append_partition 2 C12A7328-F81F-11D2-BA4B-00A0C93EC93B "$esp" \
+  -volume_date uuid "$uuid" 2>"$work/log" || { cat "$work/log" >&2; exit 1; }
+
+echo ":: $out"
+echo "   write it with: sudo dd if=$out of=/dev/sdX bs=4M oflag=sync status=progress"
