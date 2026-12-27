@@ -46,7 +46,7 @@ Column {
     Repeater {
         model: root.brain.modes
 
-        BrainCard {
+        ActionCard {
             required property var modelData
 
             width: root.listWidth
@@ -68,7 +68,7 @@ Column {
     Repeater {
         model: root.brain.tasks
 
-        BrainCard {
+        ActionCard {
             required property string modelData
 
             width: root.listWidth

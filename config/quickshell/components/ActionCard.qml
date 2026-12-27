@@ -1,15 +1,16 @@
 import QtQuick
 import qs
-import qs.components
 
-// One row in the Brain drawer: badge, label, optional detail. Clicking it
-// launches it, unless it's given buttons as children: then only those act.
+// One row in a drawer: badge, label, optional detail. Clicking it activates
+// it, unless it's given buttons as children: then only those act.
 // Card insets its children, so the click area lives beside it.
 Item {
     id: root
 
     required property color accent
     required property string glyph
+    // Greys the badge, e.g. for a device that is offline.
+    property bool active: true
     required property string label
     property string detail: ""
     property bool detailItalic: false
@@ -40,15 +41,15 @@ Item {
                 width: 30
                 height: 30
                 radius: 9
-                color: Theme.chipBg(root.accent, true)
+                color: Theme.chipBg(root.accent, root.active)
                 border.width: 1
-                border.color: Theme.chipBorder(root.accent, true)
+                border.color: Theme.chipBorder(root.accent, root.active)
 
                 Text {
                     anchors.centerIn: parent
                     font.family: Theme.mdiFontFamily
                     font.pixelSize: 15
-                    color: root.accent
+                    color: Theme.chipFg(root.accent, root.active)
                     textFormat: Text.PlainText
                     text: root.glyph
                 }

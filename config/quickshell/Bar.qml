@@ -45,6 +45,7 @@ PanelWindow {
         FailedUnits {}
         Brain {}
         AgentUsage {}
+        Tailscale {}
         BluetoothModule {}
         Volume {}
         ClockDate {}

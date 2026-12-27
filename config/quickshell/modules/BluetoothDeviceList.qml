@@ -42,47 +42,6 @@ Column {
 
     spacing: 4
 
-    component Toggle: Rectangle {
-        id: toggle
-
-        property bool checked: false
-        signal toggled()
-
-        width: 38
-        height: 20
-        radius: height / 2
-        color: Theme.chipBg(Theme.blue, checked)
-        border.width: 1
-        border.color: Theme.chipBorder(Theme.blue, checked)
-
-        Behavior on color { ColorAnimation { duration: Theme.stateDuration; easing.type: Easing.InOutQuad } }
-        Behavior on border.color { ColorAnimation { duration: Theme.stateDuration; easing.type: Easing.InOutQuad } }
-
-        Rectangle {
-            width: 14
-            height: 14
-            radius: 7
-            y: 3
-            x: toggle.checked ? toggle.width - width - 3 : 3
-            color: toggle.checked ? Theme.blue : Theme.overlay1
-
-            Behavior on x {
-                NumberAnimation {
-                    duration: Theme.springDuration
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.curveSpring
-                }
-            }
-            Behavior on color { ColorAnimation { duration: Theme.stateDuration; easing.type: Easing.InOutQuad } }
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: toggle.toggled()
-        }
-    }
-
     DrawerHeader {
         width: root.listWidth
         height: 40

@@ -42,7 +42,10 @@ picks up the fix on the next save. The autostart process runs as
   `ActionButton` (tinted footer button), `IconButton` (glyph button, borderless
   unless `outlined`),
   `RefreshButton` (header refresh that turns into a spinner while busy),
-  `StyledSlider` (the shared slider look), `ExpandArea`, `Spinner`
+  `StyledSlider` (the shared slider look), `ExpandArea`, `Spinner`,
+  `Toggle` (header on/off switch), `ActionCard` (badge + label + detail row,
+  clickable or with its own buttons), `CopyButton`, `TailscaleMark` (the
+  drawn logo)
 - `modules/` — one file per bar module (workspaces, clock, volume, …)
 
 ## Rules to preserve
@@ -126,6 +129,15 @@ picks up the fix on the next save. The autostart process runs as
   `codex-usage`, `pkgs`, `yubikey-touch-requester`). The YubiKey pill reads
   `yubikey-touch-detector`'s socket directly; the script only names who
   asked for the touch and snapshots their process chains for the drawer.
+- **The Tailscale pill reads `tailscale status --json`**, polled slowly and
+  re-read whenever `tailscale debug watch-ipn` prints anything; never parse the
+  watch itself, its format is unstable. It hides where the binary is missing
+  (bootstrap leaves Tailscale out). Switching on/off needs
+  `sudo tailscale set --operator=$USER` once per machine; `up` must stay free
+  of flags, or Tailscale demands every non-default setting be repeated.
+  `Taildrop` keeps `tailscale file get --loop` running to move incoming files
+  to the downloads folder; test it without a second device by `curl -T`-ing a
+  file to this machine's own `PeerAPIURL` + `/v0/put/<name>`.
 - **The agent usage pill (`AgentUsage`) is Omarchy's agents panel in
   small**: one robot glyph for every coding agent, a `UsageCollector` per
   agent running its `~/.local/bin/<agent>-usage` script, which prints one
@@ -160,8 +172,11 @@ picks up the fix on the next save. The autostart process runs as
   `qs ipc call pkgs toggle` (only while a package in `~/.dotfiles/pkgs`
   needs a hand), `qs ipc call agents toggle` (the agent usage drawer;
   only while Claude Code or Codex is signed in),
+  `qs ipc call tailscale toggle` (only where Tailscale is installed),
   `qs ipc call tray menu <index>` (the nth tray icon's menu drawer) — plus
   `qs ipc call bluetooth connect <name>|disconnect <name>`,
+  `qs ipc call tailscale up|down|refresh`, `qs ipc call tailscale ssh <name>`,
+  `qs ipc call tailscale send <name> <path>` (an empty path opens the picker),
   `qs ipc call mpris playpause|next|previous`, `qs ipc call units refresh`,
   `qs ipc call agents refresh` (forces every agent's usage check),
   `qs ipc call brain refresh` (runs `brain sync`, then relists the tasks),

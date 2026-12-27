@@ -15,6 +15,8 @@ Item {
     property string title: ""
     property string subtitle: ""
     default property alias trailing: trailingSlot.data
+    // Drawn in the badge, for a mark no icon font has.
+    property alias badgeContent: badgeSlot.data
 
     implicitHeight: 34
 
@@ -41,6 +43,11 @@ Item {
             text: root.glyph
 
             Behavior on color { ColorAnimation { duration: Theme.stateDuration; easing.type: Easing.InOutQuad } }
+        }
+
+        Item {
+            id: badgeSlot
+            anchors.fill: parent
         }
     }
 
