@@ -171,11 +171,14 @@ cmd_drop() {
   (( $# == 1 )) || usage
   local b=$1 dir=$PKGS/$1
   [[ -d $dir ]] || die "no package $b in ${PKGS#$ROOT/}"
-  local -a names=(${(f)"$(srcinfo $dir | names_of)"}) files=()
+  local -a names=(${(f)"$(srcinfo $dir | names_of)"}) files=() entries=()
   local eb v f n d
-  repo_entries | while IFS=$'\t' read -r eb v f n d; do if [[ $eb == "$b" ]]; then files+=($f); fi; done
+  # The repo's own names, not .SRCINFO's: those leave out the -debug packages.
+  repo_entries | while IFS=$'\t' read -r eb v f n d; do
+    if [[ $eb == "$b" ]]; then files+=($f) entries+=($n); fi
+  done
   if (( $#files )); then
-    repo-remove -q $DB $names
+    repo-remove -q $DB $entries
     for f in $files; rm -f -- $DBROOT/$f $DBROOT/$f.sig
   fi
   rm -rf -- $dir
