@@ -34,6 +34,7 @@ entrypoint and `require`s the modules below:
 | `conf/windowrule.lua` | window & workspace rules, app tags |
 | `conf/keybindings.lua` | keybinds |
 | `conf/autostart.lua` | startup programs |
+| `conf/host.lua` | loads `conf/hosts/<hostname>.lua` last, if it exists: settings for one machine only (e.g. the laptop panel's scale). Shared settings stay in the modules above. |
 
 ## Hyprland ecosystem tools
 

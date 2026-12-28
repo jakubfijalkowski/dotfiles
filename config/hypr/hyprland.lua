@@ -10,3 +10,6 @@ require("conf/looknfeel")
 require("conf/windowrule")
 require("conf/keybindings")
 require("conf/autostart")
+
+-- Last, so that it can override anything above.
+require("conf/host")
