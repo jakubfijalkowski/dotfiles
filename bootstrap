@@ -77,6 +77,28 @@ function missing() {
   pacman -T "${names[@]}" || true
 }
 
+# The lists in packages/ that this machine needs.
+function package_lists() {
+  echo base
+  if grep -q AuthenticAMD /proc/cpuinfo; then
+    echo amd
+  elif grep -q GenuineIntel /proc/cpuinfo; then
+    echo intel
+  else
+    echo "Neither AMD nor Intel: install the microcode and Vulkan driver yourself" >&2
+  fi
+  if compgen -G '/sys/class/power_supply/BAT*' >/dev/null; then echo laptop; fi
+}
+
+# has_gpu <PCI vendor id>
+function has_gpu() {
+  local class
+  for class in $(grep -l '^0x03' /sys/bus/pci/devices/*/class); do
+    [[ "$(<"$(dirname "$class")/vendor")" != "$1" ]] || return 0
+  done
+  return 1
+}
+
 ##### Root: packages from the repos
 
 function configure_pacman() {
@@ -110,12 +132,9 @@ function configure_pacman() {
 
 function install_repo_packages() {
   section "Installing repo packages"
-  local lists=(base) packages
-  if grep -q AuthenticAMD /proc/cpuinfo; then
-    lists+=(amd)
-  else
-    echo "Not an AMD machine: install its microcode and Vulkan driver yourself"
-  fi
+  local lists packages
+  mapfile -t lists < <(package_lists)
+  echo "Lists for this machine: ${lists[*]}"
 
   # yay installs the rest, and pkgs builds with aurutils.
   mapfile -t packages < <(missing "${lists[@]}"; pacman -T yay aurutils || true)
@@ -266,12 +285,23 @@ function configure_user() {
 function configure_system() {
   section "Configuring system files"
 
-  # Locale and console
-  copy "etc/locale.conf"
-  if ! cmp -s "etc/vconsole.conf" /etc/vconsole.conf; then
-    copy "etc/vconsole.conf"
-    mkinitcpio -P # the initramfs has its own copy
+  # The initramfs has its own copy of some of these.
+  local initramfs_files=(etc/vconsole.conf) file rebuild=""
+
+  # An NVIDIA card next to an Intel one is left without a driver, so that
+  # everything runs on the Intel one.
+  if has_gpu 0x10de && has_gpu 0x8086; then
+    initramfs_files+=(etc/modprobe.d/nouveau.conf)
+    copy "etc/udev/rules.d/80-nvidia-pm.rules"
   fi
+
+  for file in "${initramfs_files[@]}"; do
+    cmp -s "$file" "/$file" || rebuild=1
+    copy "$file"
+  done
+  [[ -z "$rebuild" ]] || mkinitcpio -P
+
+  copy "etc/locale.conf"
   if grep -qE '^#(en_US|pl_PL)\.UTF-8' /etc/locale.gen; then
     sed -i -E 's/^#((en_US|pl_PL)\.UTF-8)/\1/' /etc/locale.gen
     locale-gen

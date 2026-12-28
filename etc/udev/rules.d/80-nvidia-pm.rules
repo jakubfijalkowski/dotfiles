@@ -1,0 +1,2 @@
+# Lets the NVIDIA card power down while nothing uses it, see modprobe.d/nouveau.conf.
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{power/control}="auto"

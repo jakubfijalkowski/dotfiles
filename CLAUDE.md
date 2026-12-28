@@ -36,10 +36,10 @@ a whole directory (`~/.config/quickshell` → `config/quickshell`,
   links, and copies `etc/` and enables services as root. It is safe to
   re-run: it skips what is already in place, backs up what it replaces into
   `~/.dotfiles.bak` (`/root/.dotfiles.bak` for system files), and leaves an
-  active firewall alone. Machine-specific parts (AMD drivers, the Limine
-  hook, Wi-Fi via iwd, the laptop backlight rule, VS Code) apply only where
-  present. **This PC's live config is the reference**: when the two disagree,
-  change `bootstrap`, not the machine.
+  active firewall alone. Machine-specific parts (AMD or Intel drivers, keeping
+  a laptop's NVIDIA card off, the Limine hook, Wi-Fi via iwd, the laptop
+  backlight rule, VS Code) apply only where present. **This PC's live config is
+  the reference**: when the two disagree, change `bootstrap`, not the machine.
 - Don't assume every repo file is live on a given machine. Verify with
   `ls -l` on the target before relying on a change being live.
 - Most stacks pick up changes on save (Hyprland reloads, QuickShell hot-reloads,
@@ -53,8 +53,8 @@ a whole directory (`~/.config/quickshell` → `config/quickshell`,
 | `zsh/`, `zshrc` | `~/.zsh/`, `~/.zshrc` | `zshrc` sources the `zsh/*.zsh` modules; `~/.local/zshrc` holds per-machine overrides (untracked) |
 | `scripts/` | `~/.local/bin/` | `check-updates`, `claude-usage`, `codex-usage`, `pkgs`, `yubikey-touch-requester`, `unblock-docker-bridge` — referenced by the bar and keybinds |
 | `pkgs/` | — | our own and forked AUR packages (PKGBUILDs), built into the `[dotfiles]` repo at `/srv/pkgs`; see `pkgs/CLAUDE.md` |
-| `etc/` | `/etc/` | system files (pacman, aurutils, systemd-networkd, sddm, pam, udev, iwd) — copies, not links: editing these needs **root**, and they are not hot-reloaded |
-| `packages/` | — | what `bootstrap` installs, one name per line, sorted: `base` (official repos), `aur` (chaotic-aur and the AUR), `amd` (AMD machines). Kept in sync with what's installed, except Docker (and `ufw-docker`, which pulls it in) and Tailscale: those are left out on purpose; one missing name fails the whole install |
+| `etc/` | `/etc/` | system files (pacman, aurutils, systemd-networkd, sddm, pam, udev, modprobe, iwd) — copies, not links: editing these needs **root**, and they are not hot-reloaded |
+| `packages/` | — | what `bootstrap` installs, one name per line, sorted: `base` (official repos), `aur` (chaotic-aur and the AUR), `amd` and `intel` (by CPU), `laptop` (with a battery). Those for this PC (`base`, `aur`, `amd`) are kept in sync with what's installed, except Docker (and `ufw-docker`, which pulls it in) and Tailscale: those are left out on purpose; one missing name fails the whole install |
 | `usb/` | — | the install stick. `build` adds `install` to the official Arch ISO (no root needed); `install` sets up a plain Arch, encrypted with YubiKeys if asked, clones this repo from GitHub and has `bootstrap` start on the first boot |
 | `gitconfig`, `gnupg/`, `fdignore` | `~/.gitconfig`, `~/.gnupg/`, … | misc dotfiles |
 

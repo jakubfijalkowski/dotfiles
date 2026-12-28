@@ -29,7 +29,7 @@ Notable software used by this config:
 | [`etc/`](etc) | `/etc/` | system files (pacman, aurutils, systemd-networkd, sddm, pam, udev, iwd) |
 | [`pkgs/`](pkgs) | `/srv/pkgs` | own and forked AUR packages, built by `pkgs` into a local `[dotfiles]` repo |
 | [`usb/`](usb) | - | the install stick: `build` makes its image, `install` runs on it |
-| [`packages/`](packages) | - | what `bootstrap` installs: `base` (official repos), `aur` (chaotic-aur and the AUR), `amd` (AMD machines only) |
+| [`packages/`](packages) | - | what `bootstrap` installs: `base` (official repos), `aur` (chaotic-aur and the AUR), `amd`, `intel` and `laptop` (only on such machines) |
 
 The user config is **symlinked** into this repo, so editing a file here edits
 the running config directly - most stacks pick the change up on save. The
@@ -87,6 +87,11 @@ It asks for the sudo password, then runs on its own (AUR packages are built
 without showing their PKGBUILDs). It installs the packages, links the config,
 copies `etc/`, sets up the firewall and enables the services. If it stops,
 run it again: it only does what is still missing. Reboot at the end.
+
+It picks the drivers by itself: AMD or Intel, plus Wi-Fi and brightness keys on
+a laptop. In a laptop with both Intel and NVIDIA graphics, the NVIDIA card stays
+off and everything runs on the Intel one. A display output wired to the NVIDIA
+card, often HDMI, doesn't work until its driver is installed.
 
 It leaves the accounts and private files to you:
 

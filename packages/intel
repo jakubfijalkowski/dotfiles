@@ -1,0 +1,5 @@
+intel-media-driver
+intel-ucode
+lib32-vulkan-intel
+sof-firmware
+vulkan-intel
