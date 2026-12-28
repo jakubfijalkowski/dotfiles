@@ -334,7 +334,7 @@ function configure_system() {
   fi
 
   section "Configuring $SUDO_USER"
-  usermod --shell /usr/bin/zsh --append --groups libvirt "$SUDO_USER"
+  usermod --shell /usr/bin/zsh "$SUDO_USER"
 
   section "Configuring network"
   service "system" "systemd-networkd.service"

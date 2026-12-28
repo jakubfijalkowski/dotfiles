@@ -101,5 +101,6 @@ It leaves the accounts and private files to you:
  - `~/.local/share/wallpapers`, with `hyprlock.png` for the lock screen;
  - `gh auth login`, 1Password, Claude and the rest.
 
-Docker (with `ufw-docker`) and Tailscale are not part of it: install and
-enable them by hand where they are needed.
+Docker (with `ufw-docker`), Tailscale, games (Steam, Heroic, gamescope) and
+virtual machines (QEMU, libvirt, virt-manager, dnsmasq) are not part of it:
+install and enable them by hand where they are needed.

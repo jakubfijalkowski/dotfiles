@@ -3,7 +3,6 @@ android-tools
 argocd
 atuin
 azure-cli
-azure-kubelogin
 base
 base-devel
 bat
@@ -13,7 +12,6 @@ btop
 cmake
 dash
 devtools
-dnsmasq
 dosfstools
 editorconfig-checker
 efibootmgr
@@ -23,7 +21,6 @@ freerdp
 fvm
 fwupd
 fzf
-gamescope
 gedit
 ghostty
 git
@@ -33,7 +30,6 @@ github-cli
 glow
 gnome-keyring
 gnome-themes-extra
-gnome-tweaks
 google-cloud-cli
 grim
 hypridle
@@ -45,14 +41,13 @@ imv
 inetutils
 jq
 just
-kooha
 kubectl
 kubectx
 layer-shell-qt
 ldns
 libnewt
+libnotify
 libreoffice-still
-libvirt
 libvncserver
 limine
 linux
@@ -69,7 +64,6 @@ npm
 obsidian
 openai-codex
 openssh
-openvpn
 pacman-contrib
 pam-u2f
 pavucontrol
@@ -82,11 +76,9 @@ playerctl
 podman
 podman-compose
 python-pynvim
-qemu-full
 qpdf
 qt6-wayland
 quickshell
-rclone
 reflector
 remmina
 ripgrep
@@ -99,7 +91,6 @@ sddm
 seahorse
 slurp
 sops
-steam
 sudo
 terminus-font
 terraform
@@ -110,7 +101,6 @@ tree-sitter-cli
 ttc-iosevka
 ttf-cascadia-code-nerd
 ttf-cascadia-mono-nerd
-ttf-iosevka-nerd
 ttf-iosevkaterm-nerd
 ttf-jetbrains-mono
 ttf-liberation
@@ -118,8 +108,6 @@ ttf-nerd-fonts-symbols
 ufw
 uv
 uwsm
-vdpauinfo
-virt-manager
 viu
 vulkan-tools
 wget
