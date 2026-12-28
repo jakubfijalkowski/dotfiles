@@ -363,6 +363,7 @@ function configure_system() {
   service "system" "systemd-timesyncd.service"
   service "system" "reflector.timer"
   service "system" "bluetooth.service"
+  service "system" "power-profiles-daemon.service" optional
   service "system" "pcscd.socket"
   # Not started: it would take over the screen this runs on.
   systemctl enable sddm.service
