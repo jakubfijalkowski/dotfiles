@@ -11,6 +11,9 @@ hl.config({
       natural_scroll = true,
       -- Half the default scroll speed.
       scroll_factor = 0.5,
+      -- Press with one finger for left click, two for right, three for middle,
+      -- wherever they are on the pad (no right-click corner).
+      clickfinger_behavior = true,
     },
   },
   gestures = {
