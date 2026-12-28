@@ -95,11 +95,17 @@ card, often HDMI, doesn't work until its driver is installed.
 
 It leaves the accounts and private files to you:
 
- - `~/.dotfiles-private` (the git identities), `~/.ssh` and the GPG secret key;
- - `~/.config/Yubico/u2f_keys`; until then sudo, SDDM and hyprlock ask for the
-   password;
+ - `gh auth login`, then clone the private `dotfiles-private` repo to
+   `~/.dotfiles-private` and run its own `bootstrap`. It has the git
+   identities, the SSH keys and the YubiKeys for sudo, SDDM and hyprlock (until
+   then they ask for the password);
+ - `~/.dotfiles/scripts/setup-keyring-unlock`, once, from the desktop, so that a
+   YubiKey unlocks the keyring at login. It takes any number of YubiKeys, and
+   running it again adds more. Each machine has its own vault, in
+   `~/.local/share/piv-unlock`;
+ - the GPG secret key;
  - `~/.local/share/wallpapers`, with `hyprlock.png` for the lock screen;
- - `gh auth login`, 1Password, Claude and the rest.
+ - 1Password, Claude and the rest.
 
 Docker (with `ufw-docker`), Tailscale, games (Steam, Heroic, gamescope) and
 virtual machines (QEMU, libvirt, virt-manager, dnsmasq) are not part of it:

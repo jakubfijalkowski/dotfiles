@@ -51,12 +51,13 @@ a whole directory (`~/.config/quickshell` → `config/quickshell`,
 |---|---|---|
 | `config/` | `~/.config/` | quickshell, hypr, nvim (each with its own CLAUDE.md), plus bat, ghostty, walker, wpaperd, satty, fontconfig, systemd, uwsm, wireplumber, Code |
 | `zsh/`, `zshrc` | `~/.zsh/`, `~/.zshrc` | `zshrc` sources the `zsh/*.zsh` modules; `~/.local/zshrc` holds per-machine overrides (untracked) |
-| `scripts/` | `~/.local/bin/` | `check-updates`, `claude-usage`, `codex-usage`, `pkgs`, `yubikey-touch-requester`, `unblock-docker-bridge` — referenced by the bar and keybinds |
+| `scripts/` | `~/.local/bin/` | `check-updates`, `claude-usage`, `codex-usage`, `pkgs`, `yubikey-touch-requester`, `unblock-docker-bridge` — referenced by the bar and keybinds; `setup-keyring-unlock` is a one-off, run from the repo after `bootstrap` and not linked: it makes the machine's `piv-unlock` vault, which stays out of git |
 | `pkgs/` | — | our own and forked AUR packages (PKGBUILDs), built into the `[dotfiles]` repo at `/srv/pkgs`; see `pkgs/CLAUDE.md` |
 | `etc/` | `/etc/` | system files (pacman, aurutils, systemd-networkd, sddm, pam, udev, modprobe, iwd, tlp) — copies, not links: editing these needs **root**, and they are not hot-reloaded |
 | `packages/` | — | what `bootstrap` installs, one name per line, sorted: `base` (official repos), `aur` (chaotic-aur and the AUR), `amd` and `intel` (by CPU), `laptop` (with a battery). Those for this PC (`base`, `aur`, `amd`) are kept in sync with what's installed, except what is left out on purpose: Docker (and `ufw-docker`, which pulls it in), Tailscale, games (Steam, Heroic, gamescope), virtual machines (QEMU, libvirt, virt-manager, dnsmasq), and what is unused or a duplicate (`ttf-iosevka`, `ttf-iosevka-nerd`, `rclone`, `azure-kubelogin`, `kooha`, `gnome-tweaks`, `openvpn`, `vdpauinfo`). `lib32-vulkan-*` stays: without it, installing Steam later picks NVIDIA's driver. One missing name fails the whole install |
 | `usb/` | — | the install stick. `build` adds `install` to the official Arch ISO (no root needed); `install` sets up a plain Arch, encrypted with YubiKeys if asked, clones this repo from GitHub and has `bootstrap` start on the first boot |
 | `gitconfig`, `gnupg/`, `fdignore` | `~/.gitconfig`, `~/.gnupg/`, … | misc dotfiles |
+| `~/.dotfiles-private` | — | a separate **private** repo, as this one is public: git identities, SSH keys, `pam_u2f`. It has its own `bootstrap`, run by hand after this one: on a fresh install the private repo is not there yet, so `./bootstrap` here must not depend on it |
 
 ## Conventions
 
