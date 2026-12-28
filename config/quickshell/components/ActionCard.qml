@@ -11,6 +11,8 @@ Item {
     required property string glyph
     // Greys the badge, e.g. for a device that is offline.
     property bool active: true
+    // One of several to pick from: the active one is ticked, none has a chevron.
+    property bool choice: false
     required property string label
     property string detail: ""
     property bool detailItalic: false
@@ -103,9 +105,10 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 font.family: Theme.mdiFontFamily
                 font.pixelSize: 16
-                color: root.hovered ? root.accent : Theme.overlay1
+                color: root.hovered || root.choice ? root.accent : Theme.overlay1
                 textFormat: Text.PlainText
-                text: "\u{F0142}"   // chevron-right
+                text: !root.choice ? "\u{F0142}"   // chevron-right
+                    : root.active ? "\u{F012C}" : ""   // check
 
                 Behavior on anchors.rightMargin {
                     NumberAnimation {

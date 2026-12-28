@@ -48,6 +48,7 @@ PanelWindow {
         Tailscale {}
         BluetoothModule {}
         Volume {}
+        BatteryModule {}
         ClockDate {}
         ClockTime {}
         Notifications {}

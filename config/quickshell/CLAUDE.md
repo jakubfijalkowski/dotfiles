@@ -173,8 +173,12 @@ picks up the fix on the next save. The autostart process runs as
   needs a hand), `qs ipc call agents toggle` (the agent usage drawer;
   only while Claude Code or Codex is signed in),
   `qs ipc call tailscale toggle` (only where Tailscale is installed),
+  `qs ipc call battery toggle` (the power profile picker; only where
+  power-profiles-daemon runs),
   `qs ipc call tray menu <index>` (the nth tray icon's menu drawer) — plus
   `qs ipc call bluetooth connect <name>|disconnect <name>`,
+  `qs ipc call battery profile power-saver|balanced|performance` (what a click in
+  the picker does),
   `qs ipc call tailscale up|down|refresh`, `qs ipc call tailscale ssh <name>`,
   `qs ipc call tailscale send <name> <path>` (an empty path opens the picker),
   `qs ipc call mpris playpause|next|previous`, `qs ipc call units refresh`,
