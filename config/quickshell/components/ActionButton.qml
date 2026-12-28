@@ -13,6 +13,7 @@ Rectangle {
 
     height: 30
     radius: Theme.cardRadius
+    opacity: enabled ? 1 : 0.35
     color: mouse.containsMouse ? Theme.alpha(tint, 0.15) : Theme.alpha(tint, 0.06)
     border.width: 1
     border.color: Theme.alpha(tint, 0.6)

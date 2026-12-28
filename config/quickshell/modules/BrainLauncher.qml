@@ -3,14 +3,14 @@ import qs
 import qs.components
 
 // Brain drawer: a card per mode, showing the prompt it opens with; a click
-// starts that session in a terminal. Then one per active work task, with
-// buttons for its session and its folder. The header button syncs the vaults
-// in place.
+// starts that session in a terminal. Then a field to start a new work task,
+// and a card per active one, with buttons for its session and its folder. The
+// header button syncs the vaults in place.
 Column {
     id: root
 
-    // The Brain pill: its modes and tasks, launch(), openTask(), browseTask()
-    // and sync().
+    // The Brain pill: its modes and tasks, launch(), createTask(), openTask(),
+    // browseTask() and sync().
     required property var brain
 
     readonly property int listWidth: 340
@@ -60,9 +60,47 @@ Column {
     }
 
     SectionLabel {
-        visible: root.brain.tasks.length > 0 || root.brain.tasksFailed
         topPadding: 6
         text: "Active work"
+    }
+
+    Row {
+        spacing: root.spacing
+
+        TextBox {
+            id: newTask
+            width: root.listWidth - startButton.width - parent.spacing
+            tint: root.accent
+            placeholder: "New task…"
+            onEdited: root.brain.createError = ""
+            onAccepted: root.brain.createTask(text)
+
+            Connections {
+                target: root.brain
+                function onTaskCreated() { newTask.text = ""; }
+            }
+        }
+
+        ActionButton {
+            id: startButton
+            width: 84
+            enabled: newTask.text.trim() !== "" && !root.brain.creating
+            tint: root.accent
+            glyph: "\u{F040A}"   // play
+            label: root.brain.creating ? "Starting…" : "Start"
+            onActivated: root.brain.createTask(newTask.text)
+        }
+    }
+
+    Text {
+        visible: root.brain.createError !== ""
+        width: root.listWidth
+        wrapMode: Text.WordWrap
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.popupCaptionSize
+        color: Theme.reallyRed
+        textFormat: Text.PlainText
+        text: root.brain.createError
     }
 
     Repeater {

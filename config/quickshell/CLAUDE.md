@@ -42,7 +42,8 @@ picks up the fix on the next save. The autostart process runs as
   `ActionButton` (tinted footer button), `IconButton` (glyph button, borderless
   unless `outlined`),
   `RefreshButton` (header refresh that turns into a spinner while busy),
-  `StyledSlider` (the shared slider look), `ExpandArea`, `Spinner`,
+  `StyledSlider` (the shared slider look), `TextBox` (single-line text field),
+  `ExpandArea`, `Spinner`,
   `Toggle` (header on/off switch), `ActionCard` (badge + label + detail row,
   clickable or with its own buttons), `CopyButton`, `TailscaleMark` (the
   drawn logo)

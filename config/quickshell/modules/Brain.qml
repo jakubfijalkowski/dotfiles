@@ -23,6 +23,9 @@ BarPill {
     property bool tasksFailed: false
     property string syncError: ""
     readonly property bool syncing: syncProcess.running
+    property string createError: ""
+    readonly property bool creating: taskCreator.running
+    signal taskCreated()
 
     function start(command: var) {
         Apps.launch(command);
@@ -39,6 +42,15 @@ BarPill {
 
     function openTask(name: string) {
         run(["uv", "run", "brain", "work", "open", name]);
+    }
+
+    // Makes the task here rather than in the terminal, so a refused name shows
+    // up in the drawer.
+    function createTask(name: string) {
+        if (creating || name.trim() === "") return;
+        createError = "";
+        taskCreator.name = name.trim();
+        taskCreator.running = true;
     }
 
     // A window already on the folder would only be marked urgent, not raised.
@@ -98,6 +110,25 @@ BarPill {
         command: ["uv", "run", "brain", "work", "list", "--active"]
         stdout: StdioCollector {
             onStreamFinished: root.parseTasks(text)
+        }
+    }
+
+    Process {
+        id: taskCreator
+        property string name: ""
+        workingDirectory: root.dir
+        command: ["uv", "run", "brain", "work", "new", "--", name]
+        stderr: StdioCollector { id: creatorError }
+        onExited: code => {
+            if (code !== 0) {
+                // "brain: <reason>: `<command to run instead>`"
+                const reason = creatorError.text.trim().split("\n").pop();
+                root.createError = reason.replace(/^brain: /, "").replace(/: `.*`$/, "") || "Couldn't start the task";
+                return;
+            }
+            root.taskCreated();
+            root.refreshTasks();
+            root.openTask(name);
         }
     }
 
