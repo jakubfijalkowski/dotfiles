@@ -316,6 +316,11 @@ function configure_system() {
     copy "etc/systemd/network/20-wireless.network"
   fi
 
+  # Power profiles, on laptops
+  if pacman -Qq tlp >/dev/null 2>&1; then
+    copy "etc/tlp.d/10-profiles.conf"
+  fi
+
   # PAM configuration
   copy "etc/pam.d/sudo"
   copy "etc/pam.d/hyprlock"
@@ -363,7 +368,8 @@ function configure_system() {
   service "system" "systemd-timesyncd.service"
   service "system" "reflector.timer"
   service "system" "bluetooth.service"
-  service "system" "power-profiles-daemon.service" optional
+  service "system" "tlp.service" optional
+  service "system" "tlp-pd.service" optional
   service "system" "pcscd.socket"
   # Not started: it would take over the screen this runs on.
   systemctl enable sddm.service

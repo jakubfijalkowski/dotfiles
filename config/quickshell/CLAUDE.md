@@ -174,7 +174,8 @@ picks up the fix on the next save. The autostart process runs as
   only while Claude Code or Codex is signed in),
   `qs ipc call tailscale toggle` (only where Tailscale is installed),
   `qs ipc call battery toggle` (the power profile picker; only where
-  power-profiles-daemon runs),
+  tlp-pd or power-profiles-daemon runs; switching with the charger is TLP's
+  job, see `etc/tlp.d`),
   `qs ipc call tray menu <index>` (the nth tray icon's menu drawer) — plus
   `qs ipc call bluetooth connect <name>|disconnect <name>`,
   `qs ipc call battery profile power-saver|balanced|performance` (what a click in

@@ -1,4 +1,5 @@
 brightnessctl
 iwd
-power-profiles-daemon
+tlp
+tlp-pd
 wireless-regdb
