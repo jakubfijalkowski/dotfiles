@@ -9,6 +9,15 @@ hl.config({
     -- traditional direction.
     touchpad = {
       natural_scroll = true,
+      -- Half the default scroll speed.
+      scroll_factor = 0.5,
     },
   },
+  gestures = {
+    -- Finger travel for a full workspace swipe; twice the default, so half the speed.
+    workspace_swipe_distance = 600,
+  },
 })
+
+-- Three-finger horizontal swipe: previous/next workspace on the current monitor.
+hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
