@@ -16,6 +16,7 @@ BarPill {
         { label: "Inbox", glyph: "\u{F02FB}", prompt: "Process my inbox." },   // inbox-arrow-down
         { label: "Scan", glyph: "\u{F0437}",   // radar
           prompt: "Scan all inbound connections since the last scan and file anything that matters." },
+        { label: "Todoist", glyph: "\u{F0756}", prompt: "Organize My Todoist" },   // format-list-checks
     ]
 
     property var tasks: []
