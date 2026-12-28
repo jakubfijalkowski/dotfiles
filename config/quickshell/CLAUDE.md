@@ -130,12 +130,14 @@ picks up the fix on the next save. The autostart process runs as
   `codex-usage`, `pkgs`, `yubikey-touch-requester`). The YubiKey pill reads
   `yubikey-touch-detector`'s socket directly; the script only names who
   asked for the touch and snapshots their process chains for the drawer.
-- **The Tailscale pill reads `tailscale status --json`**, polled slowly and
-  re-read whenever `tailscale debug watch-ipn` prints anything; never parse the
-  watch itself, its format is unstable. It hides where the binary is missing
-  (bootstrap leaves Tailscale out). Switching on/off needs
-  `sudo tailscale set --operator=$USER` once per machine; `up` must stay free
-  of flags, or Tailscale demands every non-default setting be repeated.
+- **The Tailscale pill reads `tailscale status --json`**, polled only while
+  its drawer is open. Otherwise it's re-read when `tailscale debug watch-ipn`
+  prints anything, with peer updates turned off, so only this machine's own
+  state wakes it; never parse the watch itself, its format is unstable. It
+  hides where the binary is missing (bootstrap leaves Tailscale out).
+  Switching on/off needs `sudo tailscale set --operator=$USER` once per
+  machine; `up` must stay free of flags, or Tailscale demands every
+  non-default setting be repeated.
   `Taildrop` keeps `tailscale file get --loop` running to move incoming files
   to the downloads folder; test it without a second device by `curl -T`-ing a
   file to this machine's own `PeerAPIURL` + `/v0/put/<name>`.

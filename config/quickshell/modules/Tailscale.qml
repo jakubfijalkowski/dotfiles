@@ -3,8 +3,8 @@ import QtQuick
 import qs
 import qs.components
 
-// Tailscale pill: the logo lit while connected, plus how many other devices
-// are online. Click opens the device drawer (or: qs ipc call tailscale toggle).
+// Tailscale pill: the logo, lit while connected. Click opens the device drawer
+// (or: qs ipc call tailscale toggle).
 // Hidden where Tailscale isn't installed. Switching it on or off needs
 // `sudo tailscale set --operator=$USER`, once per machine.
 BarPill {
@@ -53,12 +53,12 @@ BarPill {
     }
     neutral: !drawer.open && (backend === "Stopped" || backend === "Starting")
     highlighted: drawer.open
-    contentWidth: content.implicitWidth
+    contentWidth: mark.implicitWidth
     tooltipText: {
         if (drawer.open) return "";
         if (!connected) return "Tailscale: " + stateText;
-        const online = peers.filter(p => p.online).map(p => p.name);
-        return [self.name + "\t" + self.ip, ...online, ...health].join("\n");
+        // No peers: they're only fresh while the drawer is open.
+        return [self.name + "\t" + self.ip, ...health].join("\n");
     }
 
     onClicked: mouse => {
@@ -119,28 +119,11 @@ BarPill {
         drawer.open = false;
     }
 
-    Row {
-        id: content
+    TailscaleMark {
+        id: mark
         anchors.centerIn: parent
-        spacing: 7
-
-        TailscaleMark {
-            anchors.verticalCenter: parent.verticalCenter
-            color: root.fg
-            lit: root.connected
-        }
-
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            visible: root.onlineCount > 0
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontSize
-            color: root.fg
-            textFormat: Text.PlainText
-            text: root.onlineCount
-
-            Behavior on color { ColorAnimation { duration: Theme.transitionDuration; easing.type: Easing.InOutQuad } }
-        }
+        color: root.fg
+        lit: root.connected
     }
 
     Process {
@@ -161,10 +144,11 @@ BarPill {
     }
 
     // Only a nudge to re-read the status: the bus carries deltas in an
-    // unstable debug format.
+    // unstable debug format. Peers coming and going only matter to the drawer,
+    // which polls.
     Process {
         id: watcher
-        command: ["tailscale", "debug", "watch-ipn"]
+        command: ["tailscale", "debug", "watch-ipn", "--peer-changes=false", "--peer-patches=false"]
         stdout: SplitParser {
             onRead: if (!settle.running) settle.start()
         }
@@ -189,8 +173,8 @@ BarPill {
 
     // Connection paths aren't announced, so poll while they're on show.
     Timer {
-        interval: (drawer.open ? 5 : 60) * 1000
-        running: root.installed
+        interval: 5 * 1000
+        running: drawer.open
         repeat: true
         onTriggered: root.refresh()
     }
