@@ -19,16 +19,19 @@ picks up the fix on the next save. The autostart process runs as
 
 ## Layout
 
-- `shell.qml` → `Bar.qml` (the panel window + module layout) and
-  `NotificationOverlay.qml` (the transient toast stack)
+- `shell.qml` → `Bar.qml` (the panel window + module layout),
+  `NotificationOverlay.qml` (the transient toast stack) and
+  `FocusBackdrop.qml` (the black layer over the wallpaper in focus mode)
 - `Theme.qml` — singleton: palette, fonts, metrics, all style tokens
 - `Notifs.qml` — singleton: the freedesktop notification server, do-not-disturb
   state, and the live-toast list
+- `FocusMode.qml` — singleton: the off / quiet / focus mode behind the bell pill
 - `Icons.qml` — singleton: shared app-icon resolution (memoizes hits; misses
   are retried since desktop entries scan in asynchronously)
 - `Time.qml` — singleton: the one shared `SystemClock` (clock pills, calendar)
 - `Screens.qml` — singleton: which monitor the shell lives on; every window
-  resolves its `screen` through `Screens.primary`
+  but the focus backdrop (one per monitor) resolves its `screen` through
+  `Screens.primary`
 - `Apps.qml` — singleton: launching apps (`launch` / `launchEntry`, through
   `uwsm-app`) and finding/focusing their windows (`findWindow` / `focus`,
   loose name ↔ appId matching; `followNextActivation` jumps to the window a
@@ -101,15 +104,21 @@ picks up the fix on the next save. The autostart process runs as
   closed one (sender close, or a non-resident action invoke) is freed at
   once, and the lock keeps it alive until the exit animation ends. Past
   `Theme.notifMaxVisible` the oldest expire early; while a corner `EdgeDrawer`
-  is out the stack hides and its timers pause (`Notifs.hold`), since both
-  share the top-right corner. **Every toast expires, urgency included** — Chrome maps a web
+  or the mode menu is out the stack hides and its timers pause
+  (`Notifs.hold`), since they share the top-right corner. **Every toast expires, urgency included** — Chrome maps a web
   notification's `requireInteraction` to `urgency=critical`, so exempting
   critical left half the stack immortal; urgency shows in colour only, via
   `Theme.notifAccent`. Left-click on the card invokes the sender's *default*
   action; any other actions render as accent chips below the body. Alongside the toasts, `Notifs` also keeps a
   bounded in-memory `historyModel` ring (field copies of the last ~20, newest
-  first — the live objects are freed once untracked) that the power drawer's
-  "Recent" pager reads; it is not persisted and clears on reload.
+  first — the live objects are freed once untracked) that the mode menu's
+  "Recent" pager (`RecentNotifications`) reads; it is not persisted and clears on reload.
+- **Focus mode's only state is the `focus` tag on Hyprland's windows**, so it
+  survives a reload of either side: `hypr/conf/focusmode.lua` tags and hides,
+  `FocusMode` reads the tags back and calls it through `hyprctl eval`. Don't
+  mirror the picked windows in QML. Hidden windows can't be activated, so
+  `Apps.focus` shows one before jumping to it. It holds do-not-disturb on, so change that
+  only through `Notifs.setDnd`, which does nothing meanwhile.
 - **Popups have no drop shadow, by design** — depth comes from the translucent
   fill plus the border under the Hyprland blur. Don't add one: `MultiEffect`
   / `DropShadow` resample the whole surface and fatten the 1px border. The
@@ -168,6 +177,7 @@ picks up the fix on the next save. The autostart process runs as
   `qs ipc call bluetooth toggle`, `qs ipc call updates toggle`,
   `qs ipc call audio toggle`, `qs ipc call mpris toggle`,
   `qs ipc call calendar toggle`, `qs ipc call power toggle`,
+  `qs ipc call focus toggle` (the notification / focus mode menu),
   `qs ipc call brain toggle` (the Claude-in-`~/MyBrain` launcher, plus the
   active tasks from `brain work list --active`),
   `qs ipc call yubikey toggle` (only while a touch request is showing),
@@ -185,6 +195,8 @@ picks up the fix on the next save. The autostart process runs as
   the picker does),
   `qs ipc call tailscale up|down|refresh`, `qs ipc call tailscale ssh <name>`,
   `qs ipc call tailscale send <name> <path>` (an empty path opens the picker),
+  `qs ipc call focus off|quiet|focus` (`focus` opens the window picker; while
+  the mode is on, it shows or hides one more window),
   `qs ipc call mpris playpause|next|previous`, `qs ipc call units refresh`,
   `qs ipc call agents refresh` (forces every agent's usage check),
   `qs ipc call brain refresh` (runs `brain sync`, then relists the tasks),

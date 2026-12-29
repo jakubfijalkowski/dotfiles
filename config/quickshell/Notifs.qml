@@ -7,13 +7,13 @@ import qs
 
 // Notification hub — owns the freedesktop server. Toasts stay transient (no
 // control-center, nothing persisted to disk); alongside them a small in-memory
-// ring of the most recent notifications is kept so the power drawer can page
+// ring of the most recent notifications is kept so the mode menu can page
 // back through what just arrived. IPC:
 // qs ipc call notifs {toggleDnd,dnd <on|off>,dismissAll,dismissLast,activateLast}.
 Singleton {
     id: root
 
-    // While true, incoming notifications are swallowed.
+    // While true, incoming notifications are swallowed. FocusMode drives it.
     property bool dnd: false
     // Fallback lifetime (ms) for a toast whose sender doesn't request one.
     readonly property int defaultTimeout: 10000
@@ -26,8 +26,8 @@ Singleton {
     readonly property int count: toasts.count
 
     // Recent-notification ring, newest first — plain field copies, not the live
-    // Notification objects (those are freed once untracked). Feeds the power
-    // drawer's history view only; capped, in-memory, gone on reload.
+    // Notification objects (those are freed once untracked). Feeds the mode
+    // menu's history view only; capped, in-memory, gone on reload.
     ListModel { id: history }
     readonly property ListModel historyModel: history
     readonly property int maxHistory: 20
@@ -38,7 +38,7 @@ Singleton {
     // `expire` reports the close to the sender as a timeout, not a dismissal.
     signal closeRequested(var target, bool expire)
 
-    // Corner drawers share the toasts' corner: while any holds, the stack
+    // Some drawers share the toasts' corner: while any holds, the stack
     // hides and its timers pause.
     property var holders: []
     readonly property bool held: holders.length > 0
@@ -49,7 +49,12 @@ Singleton {
         holders = rest;
     }
 
-    function toggleDnd(): void { root.dnd = !root.dnd; }
+    // Focus mode keeps notifications off for as long as it's on.
+    function setDnd(on: bool): void {
+        if (!FocusMode.focused)
+            root.dnd = on;
+    }
+    function toggleDnd(): void { setDnd(!root.dnd); }
     function dismissAll(): void { root.closeRequested(null, false); }
     function dismissLast(): void {
         if (toasts.count > 0)
@@ -143,7 +148,7 @@ Singleton {
         target: "notifs"
         function toggleDnd(): void { root.toggleDnd(); }
         function dnd(state: string): void {
-            root.dnd = (state === "on" || state === "true" || state === "1");
+            root.setDnd(state === "on" || state === "true" || state === "1");
         }
         function dismissAll(): void { root.dismissAll(); }
         function dismissLast(): void { root.dismissLast(); }

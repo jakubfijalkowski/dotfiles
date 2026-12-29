@@ -79,6 +79,9 @@ Singleton {
     readonly property color barBg: alpha(crust, 0.40)
     readonly property color barBorder: alpha(surface0, 0.9)
 
+    // Covers the wallpaper in focus mode.
+    readonly property color blackout: "#000000"
+
     // Module pills: outline style — accent lives in border and text
     readonly property real pillRadius: 7
     function pillBg(accent: color, neutral: bool): color {

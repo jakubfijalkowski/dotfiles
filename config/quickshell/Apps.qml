@@ -5,7 +5,7 @@ import Quickshell.Wayland
 import QtQuick
 
 // Launching apps and finding/focusing their windows, shared by the tray, the
-// notification toasts and the power drawer's history.
+// notification toasts and the notification history.
 Singleton {
     id: root
 
@@ -52,9 +52,15 @@ Singleton {
     // activation only sets the urgent hint under Hyprland.
     function focus(candidates: var): bool {
         const tl = findWindow(candidates);
-        if (tl)
+        if (!tl)
+            return false;
+        // One hidden by focus mode can't be activated until it's shown.
+        const window = FocusMode.focused && Hyprland.toplevels.values.find(t => t.wayland === tl);
+        if (window)
+            FocusMode.show(window);
+        else
             tl.activate();
-        return tl !== null;
+        return true;
     }
 
     // Arm before invoking a notification action: the sender raises its window
