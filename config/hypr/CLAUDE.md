@@ -32,6 +32,7 @@ entrypoint and `require`s the modules below:
 | `conf/input.lua` | keyboard & mouse |
 | `conf/looknfeel.lua` | general / decoration / group / dwindle / master / misc + animations |
 | `conf/windowrule.lua` | window & workspace rules, app tags |
+| `conf/focusmode.lua` | hides all but the picked windows; driven by the QuickShell bar. After `windowrule.lua`, as its rule must win |
 | `conf/keybindings.lua` | keybinds |
 | `conf/autostart.lua` | startup programs |
 | `conf/host.lua` | loads `conf/hosts/<hostname>.lua` last, if it exists: settings for one machine only (e.g. the laptop panel's scale). Shared settings stay in the modules above. |

@@ -8,6 +8,7 @@ require("conf/monitors")
 require("conf/input")
 require("conf/looknfeel")
 require("conf/windowrule")
+require("conf/focusmode")
 require("conf/keybindings")
 require("conf/autostart")
 
