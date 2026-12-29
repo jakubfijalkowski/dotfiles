@@ -100,7 +100,8 @@ It leaves the accounts and private files to you:
    identities, the SSH keys and the YubiKeys for sudo, SDDM and hyprlock (until
    then they ask for the password);
  - `~/.dotfiles/scripts/setup-keyring-unlock`, once, from the desktop, so that a
-   YubiKey unlocks the keyring at login. It takes any number of YubiKeys, and
+   YubiKey unlocks the keyring at login. It asks for the keyring's current
+   password and changes it to a random one. It takes any number of YubiKeys, and
    running it again adds more. Each machine has its own vault, in
    `~/.local/share/piv-unlock`;
  - the GPG secret key;

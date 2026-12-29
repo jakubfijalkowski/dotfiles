@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Sets this machine up to unlock the GNOME keyring at login with a YubiKey:
-# makes the piv-unlock vault, enrolls any number of YubiKeys and stores the
-# keyring's password in the vault. Run it from the desktop. Run it again to add
-# YubiKeys, or when the keyring's password has changed.
+# makes the piv-unlock vault, enrolls any number of YubiKeys and changes the
+# keyring's password to a random one that is kept in the vault. Run it from the
+# desktop. Run it again to add YubiKeys, or when the keyring's password has
+# changed.
 set -euo pipefail
 
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 vault="$data/piv-unlock/vault.json"
 keyring="$data/keyrings/login.keyring"
 secret="login-keyring"
+# Also tells a password made here from one that was typed in.
+description="Random login keyring password"
 # The slot piv-unlock uses.
 slot=82
 
@@ -80,29 +83,64 @@ function enroll_all() {
   done
 }
 
-# Puts the keyring's password into $password.
-function ask_password() {
-  if [[ ! -e "$keyring" ]]; then
-    IFS= read -rsp "There is no login keyring yet. Choose its password, or press Enter for a random one: " password
-    echo
-    password="${password:-$(head -c 24 /dev/urandom | base64)}"
-    return 0
-  fi
-  echo "The login keyring already has a password, usually the one you log in with."
+# Puts the keyring's current password into $current.
+function ask_current_password() {
+  echo "The login keyring gets a new, random password. The current one is usually the one you log in with."
   while true; do
-    IFS= read -rsp "Password of the keyring: " password
+    IFS= read -rsp "Current password of the keyring: " current
     echo
-    ! printf '%s' "$password" | keyring-unlock-rs || return 0
+    ! printf '%s' "$current" | keyring-unlock-rs || return 0
   done
+}
+
+# Changes the keyring's password from $1 to $2, over the daemon's control socket
+# as pam_gnome_keyring does. They go through stdin to stay out of the process list.
+function change_password() {
+  printf '%s\0%s' "$1" "$2" | python3 -c '
+import socket, struct, sys
+
+CHANGE = 2
+RESULTS = {1: "denied", 2: "failed", 3: "no daemon"}
+
+args = b"".join(struct.pack(">I", len(p)) + p for p in sys.stdin.buffer.read().split(b"\0"))
+with socket.socket(socket.AF_UNIX) as s:
+    s.connect(sys.argv[1])
+    # The NUL byte carries the credentials.
+    s.sendall(b"\0" + struct.pack(">II", 8 + len(args), CHANGE) + args)
+    _, result = struct.unpack(">II", s.recv(8, socket.MSG_WAITALL))
+if result:
+    sys.exit(f"Changing the password: {RESULTS.get(result, result)}")
+' "$control"
+}
+
+# Gives the keyring a random password and stores it in the vault.
+function set_random_password() {
+  local current="" new
+  new="$(head -c 32 /dev/urandom | base64 -w 0)"
+  [[ ! -e "$keyring" ]] || ask_current_password
+
+  # The vault goes first: if anything fails after it, the keyring still has the
+  # password you know, and running this again starts over.
+  printf '%s' "$new" |
+    piv-unlock secret add "$secret" --description "$description" -- keyring-unlock-rs
+  [[ "$(piv-unlock secret get "$secret")" == "$new" ]] || die "the vault did not keep the new password"
+
+  if [[ -e "$keyring" ]]; then
+    change_password "$current" "$new" ||
+      die "the keyring still has its old password. Run this again"
+  fi
+  # Makes the keyring if there is none.
+  piv-unlock unlock "$secret"
 }
 
 ##### Main
 
 (( EUID != 0 )) || die "run it as your user, not as root"
-for command in piv-unlock keyring-unlock-rs ykman jq; do
+for command in piv-unlock keyring-unlock-rs ykman jq python3; do
   command -v "$command" >/dev/null || die "$command is not installed"
 done
-[[ -S "${GNOME_KEYRING_CONTROL:-$XDG_RUNTIME_DIR/keyring}/control" ]] || die "the GNOME keyring is not running"
+control="${GNOME_KEYRING_CONTROL:-$XDG_RUNTIME_DIR/keyring}/control"
+[[ -S "$control" ]] || die "the GNOME keyring is not running"
 
 echo "Plug in your YubiKeys, as many as fit. All that are plugged in get enrolled."
 [[ ! -e "$vault" ]] || echo "There is a vault already: to add to it, keep an enrolled one plugged in too."
@@ -114,16 +152,16 @@ while true; do
 done
 [[ -e "$vault" ]] || die "no YubiKey was enrolled"
 
-if jq -e --arg id "$secret" '.secrets | has($id)' "$vault" >/dev/null && piv-unlock unlock "$secret"; then
-  echo "The vault already has the right password"
+if jq -e --arg id "$secret" --arg d "$description" '.secrets[$id].description == $d' "$vault" >/dev/null &&
+  piv-unlock unlock "$secret"; then
+  echo "The keyring already has the random password from the vault"
 else
-  ask_password
-  printf '%s' "$password" |
-    piv-unlock secret add "$secret" --description "Login keyring password" -- keyring-unlock-rs
-  piv-unlock unlock "$secret"
+  set_random_password
 fi
 
 echo
 piv-unlock device list
 echo
 echo "Done. Hyprland runs 'piv-unlock unlock' at login."
+echo "Your login password no longer opens the keyring. To keep a copy of the new one in"
+echo "case you lose the YubiKeys, print it with: piv-unlock secret get $secret"
