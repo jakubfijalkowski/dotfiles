@@ -39,8 +39,8 @@ Singleton {
         Quickshell.execDetached(["hyprctl", "eval", "require('conf/focusmode')." + call]);
     }
 
-    Component.onCompleted: Hyprland.refreshToplevels()
-
+    // Not on load too: Quickshell fetches the windows itself and keeps them over
+    // a hot reload, where the reply would reach the old scene mid-teardown.
     Connections {
         target: Hyprland
         function onRawEvent(event) {

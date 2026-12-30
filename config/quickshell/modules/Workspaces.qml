@@ -20,11 +20,9 @@ Item {
     implicitWidth: row.implicitWidth
     implicitHeight: Theme.pillHeight
 
-    // Window class isn't fetched eagerly — refresh on startup and whenever the
-    // window set changes. Title changes are ignored (they fire constantly and
-    // can't alter a class).
-    Component.onCompleted: Hyprland.refreshToplevels()
-
+    // Window class isn't fetched eagerly — refresh whenever the window set
+    // changes (not on load, see FocusMode). Title changes are ignored (they fire
+    // constantly and can't alter a class).
     Connections {
         target: Hyprland
         function onRawEvent(event) {
