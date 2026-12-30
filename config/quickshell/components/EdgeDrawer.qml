@@ -53,6 +53,7 @@ Scope {
             open: root.open
             accent: root.accent
             surfaceColor: root.surfaceColor
+            onDismissed: root.open = false
         }
     }
 

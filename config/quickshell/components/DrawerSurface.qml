@@ -17,6 +17,9 @@ Item {
     property int padding: 14
     default property alias contentData: contentSlot.data
 
+    // Esc was pressed; the owner holds `open`, so closing is up to it.
+    signal dismissed()
+
     readonly property bool corner: edge === "corner"
     readonly property int flareRadius: Theme.drawerFlareRadius
     readonly property int sideMargin: Theme.drawerSideMargin
@@ -42,6 +45,14 @@ Item {
             easing.type: Easing.BezierSpline
             easing.bezierCurve: root.open ? Theme.curveDecel : Theme.curveAccel
         }
+    }
+
+    // A Shortcut, not Keys: it needs no focused item, only the window's
+    // keyboard focus, which the owner's focus grab brings.
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.open
+        onActivated: root.dismissed()
     }
 
     Item {

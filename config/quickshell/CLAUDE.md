@@ -88,7 +88,8 @@ picks up the fix on the next save. The autostart process runs as
   makes the drawer read as the pill's colour flowing out. Every instance must
   pass `accent`. A click anywhere outside the drawer — including on the bar
   or the launching pill — dismisses it via `HyprlandFocusGrab`; the grab
-  holds only the drawer itself. Shape + seam tokens live in `Theme`
+  holds only the drawer itself. It also gives the drawer the keyboard, so Esc
+  closes it (`DrawerSurface`'s `Shortcut`). Shape + seam tokens live in `Theme`
   (`drawer*`), the seam painting in `components/drawerShapes.js`.
 - **Notifications are transient toasts, not a panel.** `Notifs` runs the
   freedesktop server (no on-disk persistence, no control-center) and feeds a

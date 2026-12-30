@@ -5,8 +5,8 @@ import qs
 
 // A popup that flows out of the bar below its pill: its top edge meets the bar
 // and curves into the body through concave fillets, and it opens like a shade.
-// API: anchorItem / open / toggle() + default content; a click outside
-// dismisses it via the focus grab.
+// API: anchorItem / open / toggle() + default content; Esc or a click outside
+// dismisses it, both through the focus grab.
 Scope {
     id: root
 
@@ -55,6 +55,7 @@ Scope {
             open: root.open
             accent: root.accent
             surfaceColor: root.surfaceColor
+            onDismissed: root.open = false
         }
     }
 
