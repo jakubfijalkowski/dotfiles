@@ -81,12 +81,14 @@ BarPill {
         refreshTasks();
     }
 
-    // Rows are "active     <name>"; with no tasks it prints a sentence instead.
     function parseTasks(text: string) {
-        // A failed run prints nothing: keep the last good list.
-        tasksFailed = text.trim() === "";
-        if (!tasksFailed)
-            tasks = text.split("\n").map(l => l.match(/^active\s+(.+)$/)).filter(m => m).map(m => m[1]);
+        try {
+            tasks = JSON.parse(text).map(t => t.name);
+            tasksFailed = false;
+        } catch (e) {
+            // A failed run prints nothing: keep the last good list.
+            tasksFailed = true;
+        }
     }
 
     accent: Theme.maroon
@@ -107,7 +109,7 @@ BarPill {
     Process {
         id: taskList
         workingDirectory: root.dir
-        command: ["uv", "run", "brain", "work", "list", "--active"]
+        command: ["uv", "run", "brain", "work", "list", "--active", "--json"]
         stdout: StdioCollector {
             onStreamFinished: root.parseTasks(text)
         }
