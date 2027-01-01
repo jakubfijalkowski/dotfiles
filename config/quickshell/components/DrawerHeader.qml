@@ -1,8 +1,8 @@
 import QtQuick
 import qs
 
-// A drawer's title row: tinted glyph badge, title + status line, and an
-// optional trailing control (default content, vertically centred on the right).
+// A drawer's title row: tinted glyph badge, title + status line, and
+// optional trailing controls (default content, in a row on the right).
 Item {
     id: root
 
@@ -80,12 +80,10 @@ Item {
         }
     }
 
-    Item {
+    Row {
         id: trailingSlot
         anchors.right: parent.right
-        anchors.rightMargin: 2
         anchors.verticalCenter: parent.verticalCenter
-        width: childrenRect.width
-        height: childrenRect.height
+        spacing: 6
     }
 }

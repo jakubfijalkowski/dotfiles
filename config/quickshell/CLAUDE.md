@@ -40,7 +40,7 @@ picks up the fix on the next save. The autostart process runs as
   `EdgeDrawer` (shade drawers that flow out of the bar — thin window wrappers
   around the shared `DrawerSurface`; outlines + seam painting live in
   `drawerShapes.js`), `BarTooltip`, `NotificationToast`, `Card`,
-  `DrawerHeader` (badge + title + status line), `ExpandHeader` (chevron row
+  `DrawerHeader` (badge + title + status line + controls), `ExpandHeader` (chevron row
   toggling an `ExpandArea`), `SectionLabel` (small-caps group caption),
   `ActionButton` (tinted footer button), `IconButton` (glyph button, borderless
   unless `outlined`),
@@ -65,7 +65,8 @@ picks up the fix on the next save. The autostart process runs as
   color (plus `neutral` for their inactive state) and `BarPill`/`Theme`
   decide how it renders. Never hardcode colors or metrics in modules. Reuse
   `Card` / `DrawerHeader` / `ExpandHeader` in drawers rather than restyling
-  the same rectangle inline.
+  the same rectangle inline. A button in a `DrawerHeader` is an `outlined`
+  `IconButton` (or `RefreshButton`) in the drawer's accent.
 - **Launch apps through `Apps.launch`** (or `Apps.launchEntry`), never a bare
   `Quickshell.execDetached` — it goes via `uwsm-app`, so the app gets its own
   systemd scope instead of living in the shell's. Plain commands (`wpctl`,

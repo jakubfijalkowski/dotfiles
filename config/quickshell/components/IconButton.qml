@@ -2,7 +2,7 @@ import QtQuick
 import qs
 
 // Glyph button for card rows and drawer headers; tints on hover. Borderless
-// unless `outlined`, which matches ActionButton.
+// unless `outlined`, which matches ActionButton; in a header, always outlined.
 Rectangle {
     id: root
 

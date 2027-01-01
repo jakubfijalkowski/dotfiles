@@ -35,21 +35,17 @@ Column {
         title: root.agent.name
         subtitle: [root.record.plan, root.updatedText(root.record.fetchedAt, Time.now)].filter(s => s).join(" · ")
 
-        Row {
-            spacing: 8
+        Spinner {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.agent.loading
+            color: root.tint
+        }
 
-            Spinner {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: root.agent.loading
-                color: root.tint
-            }
-
-            ActionButton {
-                width: height
-                tint: root.tint
-                glyph: "\u{F03CC}"   // open-in-new
-                onActivated: root.openRequested()
-            }
+        IconButton {
+            outlined: true
+            tint: root.tint
+            glyph: "\u{F03CC}"   // open-in-new
+            onActivated: root.openRequested()
         }
     }
 

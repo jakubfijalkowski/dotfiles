@@ -1,25 +1,14 @@
 import QtQuick
 import qs
 
-// Refresh button for a drawer header. While busy a spinner takes its place at
-// the same size, so the header doesn't shift.
-Item {
+// Refresh button for a drawer header; its glyph turns into a spinner while busy.
+IconButton {
     id: root
 
     property bool busy: false
-    property color tint: Theme.subtext1
-    signal activated()
 
-    implicitWidth: button.width
-    implicitHeight: button.height
-
-    IconButton {
-        id: button
-        visible: !root.busy
-        glyph: "\u{F0450}"   // refresh
-        tint: root.tint
-        onActivated: root.activated()
-    }
+    outlined: true
+    glyph: busy ? "" : "\u{F0450}"   // refresh
 
     Spinner {
         anchors.centerIn: parent
