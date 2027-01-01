@@ -19,8 +19,10 @@ BarPill {
     readonly property bool needsLogin: backend === "NeedsLogin"
     readonly property var health: connected ? record.Health ?? [] : []
     readonly property var self: connected ? describe(record.Self) : null
-    // Online first, then by when they were last seen.
+    // Online first, then by when they were last seen. Using Funnel adds
+    // Tailscale's own relays to the peers, dozens of them.
     readonly property var peers: (connected ? Object.values(record.Peer ?? {}) : [])
+        .filter(node => node.HostName !== "funnel-ingress-node")
         .map(describe)
         .sort((a, b) => (b.online - a.online) || (b.online ? 0 : b.lastSeen - a.lastSeen)
             || a.name.localeCompare(b.name))
