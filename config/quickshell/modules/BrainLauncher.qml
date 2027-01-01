@@ -5,12 +5,12 @@ import qs.components
 // Brain drawer: a card per mode, showing the prompt it opens with; a click
 // starts that session in a terminal. Then a field to start a new work task,
 // and a card per active one, with buttons for its session and its folder. The
-// header button syncs the vaults in place.
+// header buttons open a vault in Obsidian and sync them all in place.
 Column {
     id: root
 
     // The Brain pill: its modes and tasks, launch(), createTask(), openTask(),
-    // browseTask() and sync().
+    // browseTask(), its vaults, openVault() and sync().
     required property var brain
 
     readonly property int listWidth: 340
@@ -24,6 +24,19 @@ Column {
         tint: root.accent
         title: "Brain"
         subtitle: root.brain.syncing ? "Syncing the vaults…" : "Claude Code in ~/MyBrain"
+
+        Repeater {
+            model: root.brain.vaults
+
+            IconButton {
+                required property var modelData
+
+                outlined: true
+                tint: root.accent
+                glyph: modelData.glyph
+                onActivated: root.brain.openVault(modelData.name)
+            }
+        }
 
         RefreshButton {
             busy: root.brain.syncing

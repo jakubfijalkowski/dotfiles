@@ -18,6 +18,10 @@ BarPill {
           prompt: "Scan all inbound connections since the last scan and file anything that matters." },
         { label: "Todoist", glyph: "\u{F0756}", prompt: "Organize My Todoist" },   // format-list-checks
     ]
+    readonly property var vaults: [
+        { name: "notes", glyph: "\u{F0EBF}" },   // notebook-outline
+        { name: "work", glyph: "\u{F0814}" },   // briefcase-outline
+    ]
 
     property var tasks: []
     property bool tasksFailed: false
@@ -56,6 +60,12 @@ BarPill {
     // A window already on the folder would only be marked urgent, not raised.
     function browseTask(name: string) {
         start(["nautilus", "--new-window", dir + "/work/" + name]);
+    }
+
+    // Obsidian only asks for focus when the vault already has a window.
+    function openVault(name: string) {
+        Apps.followNextActivation();
+        start(["obsidian", "obsidian://open?vault=" + encodeURIComponent(name)]);
     }
 
     function refreshTasks() {
@@ -159,5 +169,6 @@ BarPill {
         target: "brain"
         function toggle(): void { drawer.toggle(); }
         function refresh(): void { root.sync(); }
+        function vault(name: string): void { root.openVault(name); }
     }
 }

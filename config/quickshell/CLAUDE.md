@@ -202,6 +202,7 @@ picks up the fix on the next save. The autostart process runs as
   `qs ipc call mpris playpause|next|previous`, `qs ipc call units refresh`,
   `qs ipc call agents refresh` (forces every agent's usage check),
   `qs ipc call brain refresh` (runs `brain sync`, then relists the tasks),
+  `qs ipc call brain vault notes|work` (opens that vault in Obsidian),
   `qs ipc call pkgs refresh` (the `pkgs` script calls it after a build or
   drop) and `qs ipc call updates refresh` (wired to a pacman hook,
   `etc/pacman.d/hooks/99-refresh_updates.hook`, for instant update-count
