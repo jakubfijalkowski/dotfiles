@@ -5,8 +5,8 @@ import qs
 import qs.components
 
 // Power drawer content: session actions (lock / logout / reboot / shutdown), a
-// live CPU + RAM readout, and a weather card. Stats poll only while open;
-// weather is fetched lazily with a short-lived cache.
+// live readout of CPU, RAM, temperatures and fans, and a weather card. Stats
+// poll only while open; weather is fetched lazily with a short-lived cache.
 Column {
     id: root
 
@@ -147,6 +147,53 @@ Column {
         }
     }
 
+    // [{ name, value }], only the sensors this machine has.
+    property var temps: []
+    property var fans: []
+    readonly property var spinning: fans.filter(f => f.value > 0)
+
+    Process {
+        id: sensorsProc
+        // By driver name, as hwmon numbers change between boots. temp1 is the
+        // overall reading on all the drivers used below.
+        command: ["sh", "-c", `cd /sys/class/hwmon && for f in */temp1_input */fan*_input; do
+            read -r driver < "\${f%/*}/name" && read -r value < "$f" || continue
+            label=; read -r label < "\${f%_input}_label"
+            echo "$driver \${f##*/} $value $label"
+        done 2>/dev/null`]
+        stdout: StdioCollector { onStreamFinished: root.parseSensors(text) }
+    }
+
+    function parseSensors(text: string) {
+        const readings = text.split("\n")
+            .map(line => /^(\S+) (temp1|fan\d+)_input (-?\d+) ?(.*)$/.exec(line)).filter(Boolean)
+            .map(([, driver, sensor, value, label]) => ({ driver, sensor, value: Number(value), label: label.trim() }));
+
+        const hottest = drivers => Math.max(...readings
+            .filter(r => r.sensor === "temp1" && drivers.includes(r.driver)).map(r => r.value));
+        temps = [
+            { name: "CPU", value: hottest(["k10temp", "coretemp"]) },
+            { name: "GPU", value: hottest(["amdgpu", "nouveau"]) },
+            { name: "SSD", value: hottest(["nvme"]) }
+        ].filter(t => isFinite(t.value)).map(t => ({ name: t.name, value: Math.round(t.value / 1000) + "°" }));
+
+        const found = readings.filter(r => r.sensor.startsWith("fan"));
+        const from = driver => found.filter(r => r.driver === driver);
+        // The Framework Desktop's driver doesn't label its fans. Ours has the front one
+        // on the third header, and nothing on the second, which is meant for it.
+        // Framework's laptops have fewer fans, in other places.
+        const frameworkFans = from("cros_ec").length === 3 ? ["CPU", "Fan 2", "Front"] : [];
+        const shortNames = { "Processor": "CPU", "Video": "GPU", "Motherboard": "Board",
+                             "Chassis Motherboard": "Board", "Power Supply": "PSU" };
+        // Dells can have two drivers that report the same fans.
+        fans = found.filter(r => r.driver !== "dell_ddv" || from("dell_smm").length === 0).map(r => {
+            const n = parseInt(r.sensor.slice(3));
+            const label = r.label.replace(/ fan$/i, "");
+            const name = shortNames[label] || label || (r.driver === "cros_ec" && frameworkFans[n - 1]) || "Fan " + n;
+            return { name: name, value: r.value };
+        });
+    }
+
     onActiveChanged: if (!active) { cpuPrev = null; cpuPct = -1; }
 
     Timer {
@@ -158,6 +205,7 @@ Column {
         onTriggered: {
             procStat.reload();
             procMeminfo.reload();
+            sensorsProc.running = true;
         }
     }
 
@@ -254,6 +302,23 @@ Column {
                     ready: root.memTotalGiB > 0
                     pct: root.memPct
                     value: root.memUsedGiB.toFixed(1) + " / " + root.memTotalGiB.toFixed(1) + " GiB"
+                }
+
+                SensorRow {
+                    visible: root.temps.length > 0
+                    glyph: "\u{F050F}"      // mdi thermometer
+                    name: "Temp"
+                    tint: Theme.peach
+                    readings: root.temps
+                }
+                SensorRow {
+                    visible: root.fans.length > 0
+                    glyph: "\u{F0210}"      // mdi fan
+                    name: "Fans"
+                    tint: Theme.teal
+                    // An empty fan header reads 0 as well, so a stopped fan can't be told from one.
+                    readings: root.spinning.length > 0 ? root.spinning : [{ name: "", value: "Off" }]
+                    unit: root.spinning.length > 0 ? "RPM" : ""
                 }
             }
         }
